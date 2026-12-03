@@ -77,7 +77,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = UserPreferencesRepository(app)
     private val runner = DualCoreRunner(app)
     private val filterEngine = FastFilterEngine(app)
-    private val meshManager = MeshNetworkManager(app)
+    private val meshManager = MeshNetworkManager.getInstance(app)
     private var serviceScanJob: Job? = null
     private var rerankJob: Job? = null
 
@@ -136,6 +136,12 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _isReranking = MutableStateFlow(false)
     val isReranking: StateFlow<Boolean> = _isReranking.asStateFlow()
+
+    private val _meshSelfTestReport = MutableStateFlow("")
+    val meshSelfTestReport: StateFlow<String> = _meshSelfTestReport.asStateFlow()
+
+    private val _isRunningMeshTest = MutableStateFlow(false)
+    val isRunningMeshTest: StateFlow<Boolean> = _isRunningMeshTest.asStateFlow()
 
     val meshState: StateFlow<MeshRelayState> = meshManager.state
     val meshChannels: StateFlow<List<MeshChannelEntity>> = db.meshDao().observeChannels()
@@ -200,6 +206,18 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                             }
                             _isReranking.value = false
                         }
+                    }
+                }
+        }
+        // Auto-reconnect Mesh fallbacks whenever VPN tunnel transitions to CONNECTED
+        viewModelScope.launch {
+            progress
+                .map { it.stage }
+                .distinctUntilChanged()
+                .collectLatest { stage ->
+                    if (stage == ConnectionStage.CONNECTED && meshState.value.isRunning) {
+                        delay(800L)
+                        meshManager.syncAllPeersOnce(deepLanScan = false)
                     }
                 }
         }
@@ -721,16 +739,63 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     fun updateMeshAlias(alias: String) {
         viewModelScope.launch {
             meshManager.updateAlias(alias)
-            toast("Node alias updated")
+            toast("Anonymous ID updated")
+        }
+    }
+
+    fun regenerateMeshIdentity() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val fresh = meshManager.regenerateAnonymousIdentity()
+            withContext(Dispatchers.Main) { toast("New ID: ${fresh.alias}") }
         }
     }
 
     fun syncMeshNow() {
         viewModelScope.launch(Dispatchers.IO) {
             meshManager.refreshLocalIps()
-            meshManager.syncAllPeersOnce()
-            withContext(Dispatchers.Main) { toast("Mesh sync completed") }
+            meshManager.syncAllPeersOnce(deepLanScan = true)
         }
+    }
+
+    fun runMeshSelfTestAndCopy() {
+        if (_isRunningMeshTest.value) return
+        viewModelScope.launch {
+            _isRunningMeshTest.value = true
+            val report = com.mariaray.app.core.mesh.MeshDiagnostics.runComprehensiveSelfTest(getApplication())
+            _meshSelfTestReport.value = report
+            _isRunningMeshTest.value = false
+            copyToClipboard(report, "Mesh self-test copied")
+            refreshDiagnosticsSummary()
+        }
+    }
+
+    fun clearMeshSelfTestReport() {
+        _meshSelfTestReport.value = ""
+    }
+
+    fun addCustomMeshRelay(rawUrl: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = meshManager.addCustomRelay(rawUrl)
+            withContext(Dispatchers.Main) {
+                res.onSuccess { norm -> toast("Added relay: $norm") }
+                    .onFailure { err -> toast(err.message ?: "Invalid relay URL") }
+            }
+        }
+    }
+
+    fun removeCustomMeshRelay(url: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            meshManager.removeCustomRelay(url)
+        }
+    }
+
+    fun sharePlainText(activityContext: Context, text: String, subject: String = "MariaRay Mesh Self-Test") {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        activityContext.startActivity(Intent.createChooser(intent, subject))
     }
 
     fun sendMeshMessage(text: String, attachBestProxy: Boolean = false) {

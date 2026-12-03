@@ -137,6 +137,8 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
     val mutationScores by vm.mutationScores.collectAsStateWithLifecycle()
     val currentIspKey by vm.currentIspKey.collectAsStateWithLifecycle()
     val isReranking by vm.isReranking.collectAsStateWithLifecycle()
+    val meshSelfTestReport by vm.meshSelfTestReport.collectAsStateWithLifecycle()
+    val isRunningMeshTest by vm.isRunningMeshTest.collectAsStateWithLifecycle()
 
     var pendingNodeConnectId by remember { mutableStateOf<String?>(null) }
     var pendingBridgeConnectId by remember { mutableStateOf<String?>(null) }
@@ -352,12 +354,19 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
                             peers = meshPeers,
                             bridges = bridges,
                             totalEventsCount = meshTotalEvents,
+                            meshSelfTestReport = meshSelfTestReport,
+                            isRunningMeshTest = isRunningMeshTest,
                             onSelectChannel = vm::selectMeshChannel,
                             onToggleRelay = vm::toggleMeshRelay,
                             onToggleFreedomBridge = vm::toggleFreedomBridge,
                             onConnectBridge = { triggerConnectBridge(it) },
                             onDeleteBridge = vm::deleteBridge,
                             onSyncNow = vm::syncMeshNow,
+                            onRunMeshSelfTest = vm::runMeshSelfTestAndCopy,
+                            onClearMeshSelfTest = vm::clearMeshSelfTestReport,
+                            onAddCustomRelay = vm::addCustomMeshRelay,
+                            onRemoveCustomRelay = vm::removeCustomMeshRelay,
+                            onShareText = { txt -> vm.sharePlainText(context, txt) },
                             onSendMessage = vm::sendMeshMessage,
                             onCreateChannel = vm::createMeshChannel,
                             onImportInviteOrPeer = vm::importMeshInviteOrPeer,
@@ -366,6 +375,7 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
                             onBuildMyPeerInviteUri = vm::buildMyPeerInviteUri,
                             onImportProxyAndConnect = { uri -> vm.importMeshProxyAndConnect(uri) },
                             onUpdateAlias = vm::updateMeshAlias,
+                            onRegenerateIdentity = vm::regenerateMeshIdentity,
                             onCopy = vm::copyToClipboard
                         )
                     }

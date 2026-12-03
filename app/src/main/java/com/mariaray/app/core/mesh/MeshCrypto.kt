@@ -67,29 +67,40 @@ object MeshCrypto {
     const val DEFAULT_COMMUNITY_SEED = "mariaray-open-survival-community-seed-2026"
     private val BENIGN_DEVICE_PREFIXES = listOf("Pixel", "Galaxy", "Redmi", "Watch", "Audio", "Sense")
 
-    fun generateIdentity(defaultAlias: String): MeshIdentity {
-        val kpg = KeyPairGenerator.getInstance("EC")
-        kpg.initialize(ECGenParameterSpec("secp256r1"), rng)
-        val kp = kpg.generateKeyPair()
-        val privB64 = Base64.encodeToString(kp.private.encoded, Base64.NO_WRAP)
-        val pubB64 = Base64.encodeToString(kp.public.encoded, Base64.NO_WRAP)
+    fun anonymousAliasForPub(pubHex: String): String = "Anon-${pubHex.take(4).ifBlank { "node" }}"
+
+    fun generateIdentity(defaultAlias: String? = null): MeshIdentity {
+        val privBytes = Secp256k1Schnorr.generatePrivateKey()
+        val pubBytes = Secp256k1Schnorr.xOnlyPublicKey(privBytes)
+            ?: error("secp256k1 key generation failed")
+        val pubHex = Secp256k1Schnorr.toHex(pubBytes)
+        val privB64 = Base64.encodeToString(privBytes, Base64.NO_WRAP)
+        val pubB64 = Base64.encodeToString(pubBytes, Base64.NO_WRAP)
+        val resolvedAlias = defaultAlias?.trim()?.take(24)?.ifBlank { null }
+            ?: anonymousAliasForPub(pubHex)
         return MeshIdentity(
-            alias = defaultAlias,
+            alias = resolvedAlias,
             privateKeyB64 = privB64,
             publicKeyB64 = pubB64,
-            pubIdHex = pubIdFromSpki(kp.public.encoded)
+            pubIdHex = pubHex
         )
     }
 
     fun loadIdentity(alias: String, privB64: String, pubB64: String): MeshIdentity? {
         if (privB64.isBlank() || pubB64.isBlank()) return null
         return runCatching {
-            val spki = Base64.decode(pubB64, Base64.DEFAULT)
+            val privBytes = Base64.decode(privB64, Base64.DEFAULT)
+            if (privBytes.size != 32) return null // Upgrade legacy secp256r1 keys to BIP-340 Schnorr
+            val pubBytes = Secp256k1Schnorr.xOnlyPublicKey(privBytes) ?: return null
+            val pubHex = Secp256k1Schnorr.toHex(pubBytes)
+            val normalizedAlias = alias.trim().take(24).let {
+                if (it.isBlank() || it.startsWith("Node-")) anonymousAliasForPub(pubHex) else it
+            }
             MeshIdentity(
-                alias = alias.ifBlank { "MariaNode" },
-                privateKeyB64 = privB64,
-                publicKeyB64 = pubB64,
-                pubIdHex = pubIdFromSpki(spki)
+                alias = normalizedAlias,
+                privateKeyB64 = Base64.encodeToString(privBytes, Base64.NO_WRAP),
+                publicKeyB64 = Base64.encodeToString(pubBytes, Base64.NO_WRAP),
+                pubIdHex = pubHex
             )
         }.getOrNull()
     }
@@ -142,61 +153,77 @@ object MeshCrypto {
         proxyUri: String = ""
     ): DecodedMeshEvent {
         val createdAt = System.currentTimeMillis() / 1000L
+        val effectiveKind = if (!isEncrypted && (kind == 42 || kind == 43)) 1 else kind
         val tags = JSONArray().apply {
             put(JSONArray().put("c").put(channelId))
+            if (!isEncrypted) {
+                put(JSONArray().put("t").put("mariaray-mesh"))
+                put(JSONArray().put("t").put("mariaray-$channelId"))
+            }
             put(JSONArray().put("alias").put(identity.alias.take(24)))
-            put(JSONArray().put("pk").put(identity.publicKeyB64))
             if (isEncrypted) put(JSONArray().put("enc").put("aes-256-gcm"))
             if (proxyUri.isNotBlank()) put(JSONArray().put("proxy").put(proxyUri))
         }
-        val canonical = "[0,\"${identity.pubIdHex}\",$createdAt,$kind,${tags},${JSONObject.quote(content)}]"
-        val id = sha256Hex(canonical.toByteArray(Charsets.UTF_8))
+        val canonical = "[0,${nip01JsonString(identity.pubIdHex)},$createdAt,$effectiveKind,${nip01SerializeTags(tags)},${nip01JsonString(content)}]"
+        val idBytes = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
+        val id = Secp256k1Schnorr.toHex(idBytes)
 
         val privBytes = Base64.decode(identity.privateKeyB64, Base64.DEFAULT)
-        val kf = KeyFactory.getInstance("EC")
-        val privKey: PrivateKey = kf.generatePrivate(PKCS8EncodedKeySpec(privBytes))
-        val signer = Signature.getInstance("SHA256withECDSA").apply {
-            initSign(privKey, rng)
-            update(id.toByteArray(Charsets.UTF_8))
-        }
-        val sigB64 = Base64.encodeToString(signer.sign(), Base64.NO_WRAP)
+        val sigBytes = Secp256k1Schnorr.sign(idBytes, privBytes)
+            ?: error("Schnorr signing failed")
+        val sigHex = Secp256k1Schnorr.toHex(sigBytes)
 
-        val obj = JSONObject().apply {
-            put("id", id)
-            put("pubkey", identity.pubIdHex)
-            put("created_at", createdAt)
-            put("kind", kind)
-            put("tags", tags)
-            put("content", content)
-            put("sig", sigB64)
+        val rawJson = buildString {
+            append('{')
+            append("\"id\":").append(nip01JsonString(id)).append(',')
+            append("\"pubkey\":").append(nip01JsonString(identity.pubIdHex)).append(',')
+            append("\"created_at\":").append(createdAt).append(',')
+            append("\"kind\":").append(effectiveKind).append(',')
+            append("\"tags\":").append(nip01SerializeTags(tags)).append(',')
+            append("\"content\":").append(nip01JsonString(content)).append(',')
+            append("\"sig\":").append(nip01JsonString(sigHex))
+            append('}')
         }
         return DecodedMeshEvent(
             eventId = id,
             channelId = channelId,
             authorId = identity.pubIdHex,
             authorName = identity.alias,
-            kind = kind,
+            kind = effectiveKind,
             content = content,
             createdAt = createdAt,
             isEncrypted = isEncrypted,
             proxyUri = proxyUri,
-            rawJson = obj.toString()
+            rawJson = rawJson
         )
+    }
+
+    fun isMariaRayTaggedEvent(obj: JSONObject): Boolean {
+        val tags = obj.optJSONArray("tags") ?: return false
+        for (i in 0 until tags.length()) {
+            val t = tags.optJSONArray(i) ?: continue
+            val k = t.optString(0)
+            val v = t.optString(1)
+            if (k == "c" && v.isNotBlank()) return true
+            if (k == "t" && v.startsWith("mariaray-")) return true
+        }
+        return false
     }
 
     fun verifyAndDecodeEvent(obj: JSONObject): DecodedMeshEvent? {
         return runCatching {
-            val id = obj.optString("id")
-            val pubkey = obj.optString("pubkey")
+            val id = obj.optString("id").lowercase()
+            val pubkey = obj.optString("pubkey").lowercase()
             val createdAt = obj.optLong("created_at", -1L)
             val kind = obj.optInt("kind", -1)
             val tags = obj.optJSONArray("tags") ?: JSONArray()
             val content = obj.optString("content")
-            val sigB64 = obj.optString("sig")
-            if (id.length != 64 || pubkey.length != 64 || createdAt <= 0L || sigB64.isBlank()) return null
+            val sigRaw = obj.optString("sig")
+            if (id.length != 64 || pubkey.length != 64 || createdAt <= 0L || sigRaw.isBlank()) return null
 
-            var channelId = "iran-survive"
-            var alias = "Peer-${pubkey.take(6)}"
+            var channelId = ""
+            var tagChannelFallback = ""
+            var alias = anonymousAliasForPub(pubkey)
             var pkB64 = ""
             var isEncrypted = false
             var proxyUri = ""
@@ -205,14 +232,58 @@ object MeshCrypto {
                 val t = tags.optJSONArray(i) ?: continue
                 when (t.optString(0)) {
                     "c" -> channelId = t.optString(1).ifBlank { channelId }
+                    "t" -> {
+                        val tv = t.optString(1)
+                        if (tv.startsWith("mariaray-") && tv != "mariaray-mesh" && tagChannelFallback.isBlank()) {
+                            tagChannelFallback = tv.removePrefix("mariaray-")
+                        }
+                    }
                     "alias" -> alias = t.optString(1).ifBlank { alias }
                     "pk" -> pkB64 = t.optString(1)
                     "enc" -> isEncrypted = t.optString(1).isNotBlank()
                     "proxy" -> proxyUri = t.optString(1)
                 }
             }
-            if (pkB64.isBlank()) return null
+            val resolvedChannel = channelId.ifBlank { tagChannelFallback }.ifBlank { "iran-survive" }
 
+            // Path A: Standard NIP-01 BIP-340 Schnorr signature (64 bytes = 128 hex chars)
+            val isHexSig = sigRaw.length == 128 && sigRaw.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+            if (isHexSig) {
+                val canonical = "[0,${nip01JsonString(pubkey)},$createdAt,$kind,${nip01SerializeTags(tags)},${nip01JsonString(content)}]"
+                val idBytes = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
+                val expectedId = Secp256k1Schnorr.toHex(idBytes)
+                if (!expectedId.equals(id, ignoreCase = true)) return null
+                val pubBytes = Secp256k1Schnorr.fromHex(pubkey) ?: return null
+                val sigBytes = Secp256k1Schnorr.fromHex(sigRaw) ?: return null
+                if (!Secp256k1Schnorr.verify(pubBytes, idBytes, sigBytes)) return null
+
+                val rawJson = buildString {
+                    append('{')
+                    append("\"id\":").append(nip01JsonString(id)).append(',')
+                    append("\"pubkey\":").append(nip01JsonString(pubkey)).append(',')
+                    append("\"created_at\":").append(createdAt).append(',')
+                    append("\"kind\":").append(kind).append(',')
+                    append("\"tags\":").append(nip01SerializeTags(tags)).append(',')
+                    append("\"content\":").append(nip01JsonString(content)).append(',')
+                    append("\"sig\":").append(nip01JsonString(sigRaw.lowercase()))
+                    append('}')
+                }
+                return DecodedMeshEvent(
+                    eventId = id,
+                    channelId = resolvedChannel,
+                    authorId = pubkey,
+                    authorName = alias,
+                    kind = kind,
+                    content = content,
+                    createdAt = createdAt,
+                    isEncrypted = isEncrypted,
+                    proxyUri = proxyUri,
+                    rawJson = rawJson
+                )
+            }
+
+            // Path B: Legacy MariaRay secp256r1 signature (backward compatibility on LAN)
+            if (pkB64.isBlank()) return null
             val spkiBytes = Base64.decode(pkB64, Base64.DEFAULT)
             if (!pubIdFromSpki(spkiBytes).equals(pubkey, ignoreCase = true)) return null
 
@@ -225,12 +296,12 @@ object MeshCrypto {
                 initVerify(pubKey)
                 update(id.toByteArray(Charsets.UTF_8))
             }
-            val sigBytes = Base64.decode(sigB64, Base64.DEFAULT)
+            val sigBytes = Base64.decode(sigRaw, Base64.DEFAULT)
             if (!verifier.verify(sigBytes)) return null
 
             DecodedMeshEvent(
                 eventId = id,
-                channelId = channelId,
+                channelId = resolvedChannel,
                 authorId = pubkey,
                 authorName = alias,
                 kind = kind,
@@ -241,6 +312,51 @@ object MeshCrypto {
                 rawJson = obj.toString()
             )
         }.getOrNull()
+    }
+
+    private fun nip01SerializeTags(tags: JSONArray): String {
+        val sb = StringBuilder("[")
+        for (i in 0 until tags.length()) {
+            if (i > 0) sb.append(',')
+            val inner = tags.optJSONArray(i)
+            if (inner == null) {
+                sb.append("[]")
+                continue
+            }
+            sb.append('[')
+            for (j in 0 until inner.length()) {
+                if (j > 0) sb.append(',')
+                sb.append(nip01JsonString(inner.optString(j)))
+            }
+            sb.append(']')
+        }
+        sb.append(']')
+        return sb.toString()
+    }
+
+    private fun nip01JsonString(value: String): String {
+        val sb = StringBuilder(value.length + 4)
+        sb.append('"')
+        for (ch in value) {
+            when (ch) {
+                '"' -> sb.append("\\\"")
+                '\\' -> sb.append("\\\\")
+                '\b' -> sb.append("\\b")
+                '\u000C' -> sb.append("\\f")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                else -> {
+                    if (ch.code < 0x20) {
+                        sb.append("\\u%04x".format(ch.code))
+                    } else {
+                        sb.append(ch)
+                    }
+                }
+            }
+        }
+        sb.append('"')
+        return sb.toString()
     }
 
     /**
@@ -451,6 +567,47 @@ object MeshCrypto {
             if (host.isNotBlank() && port != null && port in 1..65535) return "$host:$port"
         }
         return null
+    }
+
+    fun normalizeRelayUrl(raw: String): String? {
+        val trimmed = raw.trim().replace(" ", "")
+        if (trimmed.isBlank()) return null
+        val lower = trimmed.lowercase()
+        val withScheme = when {
+            lower.startsWith("wss://") -> "wss://" + trimmed.substring(6)
+            lower.startsWith("ws://") -> "ws://" + trimmed.substring(5)
+            lower.startsWith("https://") -> "wss://" + trimmed.substring(8)
+            lower.startsWith("http://") -> "ws://" + trimmed.substring(7)
+            else -> {
+                val hostPart = trimmed.substringBefore("/").substringBefore(":")
+                val looksLikeLocalOrIp = Regex("""^\d{1,3}(\.\d{1,3}){3}$""").matches(hostPart) ||
+                    hostPart.equals("localhost", ignoreCase = true) ||
+                    hostPart.endsWith(".local", ignoreCase = true) ||
+                    trimmed.startsWith("[")
+                if (looksLikeLocalOrIp) {
+                    val ep = normalizeEndpoint(trimmed) ?: return null
+                    "ws://$ep"
+                } else {
+                    "wss://$trimmed"
+                }
+            }
+        }
+        val authority = withScheme.substringAfter("://").substringBefore("/")
+        val path = withScheme.substringAfter("://").substringAfter("/", "").let {
+            if (it.isBlank()) "" else "/$it"
+        }
+        if (authority.isBlank()) return null
+        if (authority.contains(":")) {
+            val portStr = authority.substringAfterLast(":")
+            val port = portStr.toIntOrNull()
+            if (port == null || port !in 1..65535) return null
+        }
+        val hostCheck = authority.substringBeforeLast(":").trim('[', ']')
+        if (hostCheck.isBlank() || (!hostCheck.contains('.') && !hostCheck.equals("localhost", true))) {
+            return null
+        }
+        val scheme = withScheme.substringBefore("://")
+        return "$scheme://$authority$path"
     }
 
     private fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {

@@ -17,12 +17,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,20 +33,27 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -52,12 +61,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,12 +76,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mariaray.app.core.mesh.MeshConnectionTier
 import com.mariaray.app.core.mesh.MeshRelayState
+import com.mariaray.app.core.mesh.RelayLinkStatus
 import com.mariaray.app.data.local.BridgeProfileEntity
 import com.mariaray.app.data.local.MeshChannelEntity
 import com.mariaray.app.data.local.MeshEventEntity
@@ -94,12 +108,19 @@ fun MeshScreen(
     peers: List<MeshPeerEntity>,
     bridges: List<BridgeProfileEntity>,
     totalEventsCount: Int,
+    meshSelfTestReport: String = "",
+    isRunningMeshTest: Boolean = false,
     onSelectChannel: (String) -> Unit,
     onToggleRelay: (Boolean) -> Unit,
     onToggleFreedomBridge: (Boolean) -> Unit,
     onConnectBridge: (String) -> Unit,
     onDeleteBridge: (String) -> Unit,
     onSyncNow: () -> Unit,
+    onRunMeshSelfTest: () -> Unit = {},
+    onClearMeshSelfTest: () -> Unit = {},
+    onAddCustomRelay: (String) -> Unit = {},
+    onRemoveCustomRelay: (String) -> Unit = {},
+    onShareText: (String) -> Unit = {},
     onSendMessage: (String, Boolean) -> Unit,
     onCreateChannel: (String, Boolean) -> Unit,
     onImportInviteOrPeer: (String) -> Unit,
@@ -108,19 +129,46 @@ fun MeshScreen(
     onBuildMyPeerInviteUri: () -> String,
     onImportProxyAndConnect: (String) -> Unit,
     onUpdateAlias: (String) -> Unit,
+    onRegenerateIdentity: () -> Unit = {},
     onCopy: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val str = S
     val context = LocalContext.current
-    var subTab by remember { mutableIntStateOf(0) } // 0 = Chat & Channels, 1 = Peers & Survival
+    var subTab by remember { mutableIntStateOf(0) } // 0 = Chat, 1 = Peers & Tools
     var draftText by remember { mutableStateOf("") }
     var showJoinDialog by remember { mutableStateOf(false) }
     var showNewRoomDialog by remember { mutableStateOf(false) }
     var showBtBeaconDialog by remember { mutableStateOf(false) }
+    var showIdentityDialog by remember { mutableStateOf(false) }
     var qrPayload by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val activeChannel = channels.firstOrNull { it.channelId == selectedChannelId } ?: channels.firstOrNull()
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(events.size, selectedChannelId) {
+        if (events.isNotEmpty()) {
+            listState.animateScrollToItem(events.lastIndex)
+        }
+    }
+
+    val tierColor = when (meshState.connectionTier) {
+        MeshConnectionTier.PUBLIC_RELAY_VPN,
+        MeshConnectionTier.PUBLIC_RELAY_DIRECT,
+        MeshConnectionTier.LAN_MESH -> MariaColors.EmeraldSignal
+        MeshConnectionTier.CONNECTING -> MariaColors.LuminousCyan
+        MeshConnectionTier.LOCAL_ONLY -> MariaColors.ElectricViolet
+        MeshConnectionTier.DISCONNECTED -> MariaColors.InkMuted
+    }
+
+    val tierText = when (meshState.connectionTier) {
+        MeshConnectionTier.DISCONNECTED -> str.meshRelayPaused
+        MeshConnectionTier.CONNECTING -> str.meshConnectingRelays
+        MeshConnectionTier.PUBLIC_RELAY_VPN -> String.format(str.meshConnectedPublicVpnFmt, meshState.connectedPublicRelays)
+        MeshConnectionTier.PUBLIC_RELAY_DIRECT -> String.format(str.meshConnectedPublicDirectFmt, meshState.connectedPublicRelays)
+        MeshConnectionTier.LAN_MESH -> String.format(str.meshConnectedLanFmt, meshState.connectedLanPeers)
+        MeshConnectionTier.LOCAL_ONLY -> if (meshState.isSyncing) str.meshConnectingRelays else str.meshLocalReadyNoPeers
+    }
 
     Box(
         modifier = modifier
@@ -134,14 +182,13 @@ fun MeshScreen(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            // Top Serverless Relay Status Card
+            // Simple, clear status + editable Anonymous ID + 1-tap Fallback Connect
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MariaColors.SurfaceNavy,
                 border = BorderStroke(
                     1.dp,
-                    if (meshState.isRunning) MariaColors.LuminousCyan.copy(alpha = 0.45f)
-                    else MariaColors.BorderHairline
+                    if (meshState.isRunning) tierColor.copy(alpha = 0.5f) else MariaColors.BorderHairline
                 ),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -155,27 +202,27 @@ fun MeshScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CellTower,
-                                contentDescription = "P2P Nostr Relay",
-                                tint = if (meshState.isRunning) MariaColors.EmeraldSignal else MariaColors.InkMuted,
-                                modifier = Modifier.size(22.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(tierColor)
                             )
                             Spacer(Modifier.width(8.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = str.meshTitle,
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = MariaColors.InkPrimary
+                                    color = MariaColors.InkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (meshState.isRunning) {
-                                        String.format(str.meshRelayOnFmt, meshState.port, peers.size, totalEventsCount)
-                                    } else {
-                                        str.meshRelayPaused
-                                    },
+                                    text = tierText,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (meshState.isRunning) MariaColors.EmeraldSignal else MariaColors.InkSecondary
+                                    color = tierColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -190,59 +237,146 @@ fun MeshScreen(
                         )
                     }
 
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "${meshState.identityAlias} (@${meshState.identityShortPub}) • ${meshState.primaryEndpoint} • ${meshState.lastSyncMessage}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                        color = MariaColors.InkSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
                     Spacer(Modifier.height(10.dp))
-                    FlowRow(
+
+                    // Editable Anonymous ID chip + Primary Fallback Connect Button
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        MeshActionPill(
-                            icon = Icons.Rounded.Add,
-                            label = str.meshJoinPeer,
-                            tag = "mesh_join_button",
-                            onClick = { showJoinDialog = true }
-                        )
-                        MeshActionPill(
-                            icon = Icons.Rounded.Bluetooth,
-                            label = str.meshBtBeacon,
-                            tag = "mesh_bt_beacon_button",
-                            onClick = { showBtBeaconDialog = true }
-                        )
-                        MeshActionPill(
-                            icon = Icons.Rounded.QrCode2,
-                            label = str.meshMyQr,
-                            tag = "mesh_qr_button",
-                            onClick = {
-                                qrPayload = str.meshMyQr to onBuildMyPeerInviteUri()
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MariaColors.SurfaceElevated,
+                            border = BorderStroke(1.dp, MariaColors.BorderHairline),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("mesh_edit_identity_button")
+                                .clickable { showIdentityDialog = true }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Person,
+                                    contentDescription = str.meshEditIdentity,
+                                    tint = MariaColors.LuminousCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = meshState.identityAlias.ifBlank { "Anon" },
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MariaColors.InkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "#${meshState.identityShortPub.take(6)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                    color = MariaColors.InkMuted,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = str.meshEditIdentity,
+                                    tint = MariaColors.InkSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
                             }
+                        }
+
+                        Button(
+                            onClick = onSyncNow,
+                            enabled = !meshState.isSyncing,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MariaColors.ElectricViolet,
+                                contentColor = MariaColors.InkPrimary
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
+                            modifier = Modifier.testTag("mesh_sync_button")
+                        ) {
+                            if (meshState.isSyncing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MariaColors.InkPrimary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = str.meshAutoConnect,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = str.meshAutoConnect,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = str.meshFallbackTiersLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MariaColors.InkMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                        MeshActionPill(
-                            icon = Icons.Rounded.GroupAdd,
-                            label = str.meshNewGroup,
-                            tag = "mesh_new_group_button",
-                            onClick = { showNewRoomDialog = true }
-                        )
-                        MeshActionPill(
-                            icon = Icons.Rounded.Refresh,
-                            label = str.meshSync,
-                            tag = "mesh_sync_button",
-                            onClick = onSyncNow
-                        )
+                        OutlinedButton(
+                            onClick = onRunMeshSelfTest,
+                            enabled = !isRunningMeshTest,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MariaColors.LuminousCyan.copy(alpha = 0.55f)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("mesh_self_test_button")
+                        ) {
+                            if (isRunningMeshTest) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MariaColors.LuminousCyan
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.FactCheck,
+                                    contentDescription = str.meshTestAndCopy,
+                                    tint = MariaColors.LuminousCyan,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (isRunningMeshTest) str.meshTestingWait else str.meshTestAndCopy,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MariaColors.LuminousCyan,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }
 
             Spacer(Modifier.height(10.dp))
 
-            // Sub-view switcher
+            // Clean 2-tab switcher: Chat vs Network & Tools
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -250,7 +384,13 @@ fun MeshScreen(
                 FilterChip(
                     selected = subTab == 0,
                     onClick = { subTab = 0 },
-                    label = { Text("${str.meshChannelsChat} (${channels.size})") },
+                    label = {
+                        Text(
+                            "${str.meshChannelsChat} (${channels.size})",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     modifier = Modifier.weight(1f),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MariaColors.ElectricViolet.copy(alpha = 0.25f),
@@ -260,7 +400,13 @@ fun MeshScreen(
                 FilterChip(
                     selected = subTab == 1,
                     onClick = { subTab = 1 },
-                    label = { Text("${str.meshPeersBridges} (${peers.size + bridges.size})") },
+                    label = {
+                        Text(
+                            "${str.meshPeersBridges} (${meshState.connectedPublicRelays + peers.size + bridges.size})",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     modifier = Modifier.weight(1f),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MariaColors.LuminousCyan.copy(alpha = 0.22f),
@@ -272,12 +418,13 @@ fun MeshScreen(
             Spacer(Modifier.height(8.dp))
 
             if (subTab == 0) {
-                // Channel Selector Strip
+                // Channel Selector Strip + quick Join & New Room pills
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     channels.forEach { ch ->
                         val selected = ch.channelId == activeChannel?.channelId
@@ -291,7 +438,7 @@ fun MeshScreen(
                                     modifier = Modifier.size(15.dp)
                                 )
                             },
-                            label = { Text(ch.name) },
+                            label = { Text(ch.name, maxLines = 1, softWrap = false) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = if (ch.isPrivate) {
                                     MariaColors.EmeraldSignal.copy(alpha = 0.22f)
@@ -302,6 +449,18 @@ fun MeshScreen(
                             )
                         )
                     }
+                    MeshActionPill(
+                        icon = Icons.Rounded.GroupAdd,
+                        label = str.meshNewGroup,
+                        tag = "mesh_new_group_button",
+                        onClick = { showNewRoomDialog = true }
+                    )
+                    MeshActionPill(
+                        icon = Icons.Rounded.Add,
+                        label = str.meshJoinPeer,
+                        tag = "mesh_join_button",
+                        onClick = { showJoinDialog = true }
+                    )
                 }
 
                 if (activeChannel != null) {
@@ -347,6 +506,13 @@ fun MeshScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.padding(20.dp)
                         ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CellTower,
+                                contentDescription = null,
+                                tint = tierColor,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Spacer(Modifier.height(10.dp))
                             Text(
                                 text = String.format(str.noMessagesYetFmt, activeChannel?.name ?: ""),
                                 style = MaterialTheme.typography.titleMedium,
@@ -362,6 +528,7 @@ fun MeshScreen(
                     }
                 } else {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -435,12 +602,256 @@ fun MeshScreen(
                     }
                 }
             } else {
-                // Peers & Intranet Blackout Survival Playbook
+                // Tab 1: Peers, Public Relays, Freedom Bridge & Offline Tools
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
+                    item {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            MeshActionPill(
+                                icon = Icons.Rounded.Add,
+                                label = str.meshJoinPeer,
+                                tag = "mesh_join_button",
+                                onClick = { showJoinDialog = true }
+                            )
+                            MeshActionPill(
+                                icon = Icons.Rounded.QrCode2,
+                                label = str.meshMyQr,
+                                tag = "mesh_qr_button",
+                                onClick = { qrPayload = str.meshMyQr to onBuildMyPeerInviteUri() }
+                            )
+                            MeshActionPill(
+                                icon = Icons.Rounded.Bluetooth,
+                                label = str.meshBtBeacon,
+                                tag = "mesh_bt_beacon_button",
+                                onClick = { showBtBeaconDialog = true }
+                            )
+                            MeshActionPill(
+                                icon = Icons.Rounded.GroupAdd,
+                                label = str.meshNewGroup,
+                                tag = "mesh_new_group_button",
+                                onClick = { showNewRoomDialog = true }
+                            )
+                        }
+                    }
+
+                    if (meshState.isRunning) {
+                        val hubIp = meshState.localIps.firstOrNull { !it.contains(":") && !it.startsWith("127.") } ?: "127.0.0.1"
+                        val hubUrl = "ws://$hubIp:${meshState.port}"
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MariaColors.SurfaceNavy,
+                                border = BorderStroke(1.dp, MariaColors.LuminousCyan.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Text(
+                                        text = str.meshHomeHubTitle,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MariaColors.LuminousCyan
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = str.meshHomeHubDesc,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MariaColors.InkSecondary
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MariaColors.ObsidianBg,
+                                        border = BorderStroke(1.dp, MariaColors.BorderHairline),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = hubUrl,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontFamily = JetBrainsMonoFamily,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = MariaColors.EmeraldSignal,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { onCopy(hubUrl, "Copied $hubUrl") },
+                                            modifier = Modifier.testTag("mesh_copy_hub_url_button")
+                                        ) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(str.meshCopyHubUrl, color = MariaColors.LuminousCyan, maxLines = 1, softWrap = false)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { qrPayload = str.meshMyQr to hubUrl },
+                                            modifier = Modifier.testTag("mesh_hub_qr_button")
+                                        ) {
+                                            Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(str.meshMyQr, color = MariaColors.InkPrimary, maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Custom & Domestic Relays + Live Per-Relay Status Diagnostics
+                    item {
+                        var customRelayDraft by remember { mutableStateOf("") }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MariaColors.SurfaceNavy,
+                            border = BorderStroke(1.dp, MariaColors.BorderHairline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Router,
+                                        contentDescription = null,
+                                        tint = MariaColors.ElectricViolet,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = str.meshCustomRelaysTitle,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MariaColors.InkPrimary
+                                    )
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = customRelayDraft,
+                                        onValueChange = { customRelayDraft = it },
+                                        placeholder = {
+                                            Text(
+                                                text = str.meshAddRelayHint,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("mesh_add_relay_input")
+                                    )
+                                    Button(
+                                        onClick = {
+                                            if (customRelayDraft.isNotBlank()) {
+                                                onAddCustomRelay(customRelayDraft)
+                                                customRelayDraft = ""
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = MariaColors.ElectricViolet),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                                        modifier = Modifier.testTag("mesh_add_relay_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Add, contentDescription = str.meshAddRelay, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(str.meshAddRelay, maxLines = 1, softWrap = false)
+                                    }
+                                }
+
+                                if (meshState.relayStatuses.isNotEmpty()) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        meshState.relayStatuses.forEach { rs ->
+                                            val dotColor = when (rs.status) {
+                                                RelayLinkStatus.CONNECTED -> MariaColors.EmeraldSignal
+                                                RelayLinkStatus.CONNECTING -> MariaColors.LuminousCyan
+                                                RelayLinkStatus.ERROR -> MariaColors.CoralError
+                                                RelayLinkStatus.IDLE -> MariaColors.InkMuted
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MariaColors.SurfaceElevated,
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (rs.status == RelayLinkStatus.CONNECTED) MariaColors.EmeraldSignal.copy(alpha = 0.4f)
+                                                    else MariaColors.BorderHairline
+                                                ),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(8.dp)
+                                                            .clip(CircleShape)
+                                                            .background(dotColor)
+                                                    )
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = rs.url,
+                                                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
+                                                                color = MariaColors.InkPrimary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f, fill = false)
+                                                            )
+                                                            if (rs.isCustom) {
+                                                                Text(
+                                                                    text = "CUSTOM",
+                                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                                                    color = MariaColors.LuminousCyan
+                                                                )
+                                                            }
+                                                        }
+                                                        if (rs.detail.isNotBlank()) {
+                                                            Text(
+                                                                text = rs.detail,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = dotColor,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                    if (rs.isCustom) {
+                                                        IconButton(
+                                                            onClick = { onRemoveCustomRelay(rs.url) },
+                                                            modifier = Modifier.testTag("mesh_delete_relay_${rs.url}")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Delete,
+                                                                contentDescription = str.delete,
+                                                                tint = MariaColors.CoralError,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     item {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -558,40 +969,6 @@ fun MeshScreen(
                         }
                     }
 
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MariaColors.SurfaceNavy,
-                            border = BorderStroke(1.dp, MariaColors.BorderHairline),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Text(
-                                    text = str.survivalGuideTitle,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MariaColors.LuminousCyan
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = buildString {
-                                        appendLine(str.survivalStep1)
-                                        appendLine(if (meshState.isStealthDiscovery) str.survivalStep2Stealth else str.survivalStep2Standard)
-                                        appendLine(String.format(str.survivalStep3Fmt, meshState.bluetoothBeacon))
-                                        append(str.survivalStep4)
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MariaColors.InkSecondary
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = String.format(str.detectedInterfacesFmt, meshState.localIps.joinToString(", ").ifBlank { "127.0.0.1" }),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                                    color = MariaColors.InkPrimary
-                                )
-                            }
-                        }
-                    }
-
                     if (peers.isEmpty()) {
                         item {
                             Surface(
@@ -652,7 +1029,7 @@ fun MeshScreen(
                                     IconButton(onClick = { onRemovePeer(peer.endpoint) }) {
                                         Icon(
                                             imageVector = Icons.Rounded.Delete,
-                                            contentDescription = "Remove peer",
+                                            contentDescription = str.delete,
                                             tint = MariaColors.CoralError
                                         )
                                     }
@@ -660,9 +1037,101 @@ fun MeshScreen(
                             }
                         }
                     }
+
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MariaColors.SurfaceNavy,
+                            border = BorderStroke(1.dp, MariaColors.BorderHairline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Text(
+                                    text = str.survivalGuideTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MariaColors.LuminousCyan
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = buildString {
+                                        appendLine(str.survivalStep1)
+                                        appendLine(if (meshState.isStealthDiscovery) str.survivalStep2Stealth else str.survivalStep2Standard)
+                                        appendLine(String.format(str.survivalStep3Fmt, meshState.bluetoothBeacon))
+                                        append(str.survivalStep4)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MariaColors.InkSecondary
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = String.format(str.detectedInterfacesFmt, meshState.localIps.joinToString(", ").ifBlank { "127.0.0.1" }),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                    color = MariaColors.InkPrimary
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    if (showIdentityDialog) {
+        var aliasInput by remember(meshState.identityAlias) { mutableStateOf(meshState.identityAlias) }
+        AlertDialog(
+            onDismissRequest = { showIdentityDialog = false },
+            containerColor = MariaColors.SurfaceNavy,
+            title = { Text(str.meshIdentityDialogTitle, color = MariaColors.InkPrimary) },
+            text = {
+                Column {
+                    Text(
+                        text = str.meshIdentityDialogDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MariaColors.InkSecondary
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = aliasInput,
+                        onValueChange = { aliasInput = it },
+                        label = { Text(str.yourMeshNickname) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("mesh_alias_input")
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            onRegenerateIdentity()
+                            showIdentityDialog = false
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("mesh_randomize_id_button")
+                    ) {
+                        Icon(Icons.Rounded.Casino, contentDescription = null, modifier = Modifier.size(16.dp), tint = MariaColors.LuminousCyan)
+                        Spacer(Modifier.width(6.dp))
+                        Text(str.meshRandomizeId, color = MariaColors.LuminousCyan)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (aliasInput.isNotBlank()) onUpdateAlias(aliasInput)
+                        showIdentityDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MariaColors.EmeraldSignal)
+                ) {
+                    Text(str.save, color = MariaColors.ObsidianBg)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showIdentityDialog = false }) {
+                    Text(str.cancel, color = MariaColors.InkSecondary)
+                }
+            }
+        )
     }
 
     if (showJoinDialog) {
@@ -710,7 +1179,6 @@ fun MeshScreen(
     if (showNewRoomDialog) {
         var roomName by remember { mutableStateOf("") }
         var isPrivate by remember { mutableStateOf(true) }
-        var aliasDraft by remember { mutableStateOf(meshState.identityAlias) }
         AlertDialog(
             onDismissRequest = { showNewRoomDialog = false },
             containerColor = MariaColors.SurfaceNavy,
@@ -736,22 +1204,11 @@ fun MeshScreen(
                         }
                         Switch(checked = isPrivate, onCheckedChange = { isPrivate = it })
                     }
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = aliasDraft,
-                        onValueChange = { aliasDraft = it },
-                        label = { Text(str.yourMeshNickname) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        if (aliasDraft.isNotBlank() && aliasDraft != meshState.identityAlias) {
-                            onUpdateAlias(aliasDraft)
-                        }
                         onCreateChannel(roomName, isPrivate)
                         showNewRoomDialog = false
                     },
@@ -829,6 +1286,73 @@ fun MeshScreen(
         )
     }
 
+    if (meshSelfTestReport.isNotBlank()) {
+        AlertDialog(
+            onDismissRequest = onClearMeshSelfTest,
+            containerColor = MariaColors.SurfaceNavy,
+            title = {
+                Text(
+                    text = str.meshSelfTestTitle,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MariaColors.LuminousCyan
+                )
+            },
+            text = {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MariaColors.ObsidianBg,
+                    border = BorderStroke(1.dp, MariaColors.BorderHairline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                ) {
+                    Text(
+                        text = meshSelfTestReport,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp
+                        ),
+                        color = MariaColors.InkPrimary,
+                        modifier = Modifier
+                            .padding(10.dp)
+                            .verticalScroll(rememberScrollState())
+                            .horizontalScroll(rememberScrollState())
+                    )
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { onShareText(meshSelfTestReport) },
+                        modifier = Modifier.testTag("mesh_selftest_share_button")
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(str.share, color = MariaColors.InkPrimary)
+                    }
+                    Button(
+                        onClick = { onCopy(meshSelfTestReport, "Mesh self-test copied") },
+                        colors = ButtonDefaults.buttonColors(containerColor = MariaColors.EmeraldSignal),
+                        modifier = Modifier.testTag("mesh_selftest_copy_button")
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = MariaColors.ObsidianBg, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(str.copy, color = MariaColors.ObsidianBg)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onClearMeshSelfTest,
+                    modifier = Modifier.testTag("mesh_selftest_close_button")
+                ) {
+                    Text(str.close, color = MariaColors.InkSecondary)
+                }
+            }
+        )
+    }
+
     qrPayload?.let { (title, content) ->
         QrCodeDialog(
             title = title,
@@ -844,7 +1368,7 @@ fun MeshScreen(
 
 @Composable
 private fun MeshActionPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     tag: String,
     onClick: () -> Unit
@@ -863,7 +1387,7 @@ private fun MeshActionPill(
         ) {
             Icon(icon, contentDescription = label, tint = MariaColors.LuminousCyan, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(4.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MariaColors.InkPrimary)
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MariaColors.InkPrimary, maxLines = 1, softWrap = false)
         }
     }
 }
@@ -903,7 +1427,7 @@ private fun MeshEventBubble(
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         imageVector = Icons.Rounded.Verified,
-                        contentDescription = "ECDSA signed event",
+                        contentDescription = "Schnorr signed event",
                         tint = MariaColors.EmeraldSignal,
                         modifier = Modifier.size(13.dp)
                     )

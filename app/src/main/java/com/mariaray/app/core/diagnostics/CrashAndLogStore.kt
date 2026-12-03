@@ -169,6 +169,11 @@ object CrashAndLogStore {
         }
     }
 
+    fun readRecentEventLines(context: Context, maxLines: Int = 120): List<String> =
+        synchronized(lock) {
+            eventsFile(context).takeIf { it.exists() }?.readLines()?.takeLast(maxLines).orEmpty()
+        }
+
     fun buildFullBundleText(context: Context, latestSelfTest: String): String {
         synchronized(lock) {
             val crashes = crashesFile(context).takeIf { it.exists() }?.readText()?.trim().orEmpty()

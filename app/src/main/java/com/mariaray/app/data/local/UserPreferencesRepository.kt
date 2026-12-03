@@ -51,7 +51,8 @@ data class UserSettings(
     val autoRefreshProxies: Boolean = false,
     val autoRefreshIntervalMinutes: Int = 5,
     val proxySortConfig: ProxySortConfig = ProxySortConfig(),
-    val appLanguage: AppLanguage = AppLanguage.SYSTEM
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    val customMeshRelays: List<String> = emptyList()
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -86,6 +87,7 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTO_REFRESH_INTERVAL_MIN = intPreferencesKey("auto_refresh_interval_min")
         val PROXY_SORT_CONFIG = stringPreferencesKey("proxy_sort_config")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val CUSTOM_MESH_RELAYS = stringPreferencesKey("custom_mesh_relays")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { p ->
@@ -129,7 +131,10 @@ class UserPreferencesRepository(private val context: Context) {
             } ?: ProxySortConfig(),
             appLanguage = p[Keys.APP_LANGUAGE]?.let { code ->
                 AppLanguage.entries.firstOrNull { it.code == code || it.name == code }
-            } ?: AppLanguage.SYSTEM
+            } ?: AppLanguage.SYSTEM,
+            customMeshRelays = p[Keys.CUSTOM_MESH_RELAYS]?.let { raw ->
+                runCatching { Json.decodeFromString<List<String>>(raw) }.getOrNull()
+            } ?: emptyList()
         )
     }
 
@@ -239,5 +244,25 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAppLanguage(language: AppLanguage) {
         context.dataStore.edit { it[Keys.APP_LANGUAGE] = language.code }
+    }
+
+    suspend fun addCustomMeshRelay(url: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_MESH_RELAYS]?.let { raw ->
+                runCatching { Json.decodeFromString<List<String>>(raw) }.getOrNull()
+            } ?: emptyList()
+            val updated = (listOf(url) + current.filterNot { it.equals(url, ignoreCase = true) }).take(20)
+            prefs[Keys.CUSTOM_MESH_RELAYS] = Json.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeCustomMeshRelay(url: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_MESH_RELAYS]?.let { raw ->
+                runCatching { Json.decodeFromString<List<String>>(raw) }.getOrNull()
+            } ?: emptyList()
+            val updated = current.filterNot { it.equals(url, ignoreCase = true) }
+            prefs[Keys.CUSTOM_MESH_RELAYS] = Json.encodeToString(updated)
+        }
     }
 }

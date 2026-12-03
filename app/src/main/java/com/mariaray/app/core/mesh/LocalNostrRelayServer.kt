@@ -85,7 +85,7 @@ class LocalNostrRelayServer(
     }
 
     fun broadcastEventJson(rawEventJson: String) {
-        val frame = JSONArray().put("EVENT").put("live").put(JSONObject(rawEventJson)).toString()
+        val frame = """["EVENT","live",$rawEventJson]"""
         clients.toList().forEach { c ->
             scope.launch {
                 if (!c.sendText(frame)) {
@@ -191,6 +191,10 @@ class LocalNostrRelayServer(
                     conn.sendText(JSONArray().put("OK").put(badId).put(false).put("invalid signature").toString())
                     return
                 }
+                if (decoded.channelId == "mariaray-selftest" || evObj.optString("tags").contains("mariaray-selftest")) {
+                    conn.sendText(JSONArray().put("OK").put(decoded.eventId).put(true).put("selftest").toString())
+                    return
+                }
                 val isNew = onIncomingEvent(decoded)
                 conn.sendText(JSONArray().put("OK").put(decoded.eventId).put(true).put("").toString())
                 if (isNew) {
@@ -203,7 +207,7 @@ class LocalNostrRelayServer(
                 val since = filter?.optLong("since", 0L) ?: 0L
                 val events = onQueryEventsSince(since)
                 for (raw in events) {
-                    conn.sendText(JSONArray().put("EVENT").put(subId).put(JSONObject(raw)).toString())
+                    conn.sendText("""["EVENT",${JSONObject.quote(subId)},$raw]""")
                 }
                 conn.sendText(JSONArray().put("EOSE").put(subId).toString())
                 val peers = onQueryKnownPeers()

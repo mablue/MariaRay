@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Translate
@@ -123,13 +124,16 @@ fun HomeScreen(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Minimal Header
+            // Minimal Header: Brand + Language/Debug utility buttons on row 1, clean single-line Routing Mode selector on row 2
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MariaColors.ElectricViolet.copy(alpha = 0.16f),
@@ -145,16 +149,20 @@ fun HomeScreen(
                         )
                     }
                     Spacer(Modifier.width(10.dp))
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "MariaRay",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MariaColors.InkPrimary
+                            color = MariaColors.InkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = if (coreCaps.hasAnyCore) str.dualCoreReadyTun else str.coreMissing,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MariaColors.InkSecondary
+                            color = MariaColors.InkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -216,62 +224,93 @@ fun HomeScreen(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    Box {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = MariaColors.SurfaceElevated,
-                            border = BorderStroke(1.dp, MariaColors.BorderHairline),
-                            modifier = Modifier
-                                .testTag("routing_mode_pill")
-                                .clickable { showModeMenu = true }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MariaColors.SurfaceElevated,
+                    border = BorderStroke(1.dp, MariaColors.BorderHairline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("routing_mode_pill")
+                        .clickable { showModeMenu = true }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Public,
-                                    contentDescription = "Routing mode",
-                                    tint = MariaColors.LuminousCyan,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = str.routingLabel(settings.routingMode),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MariaColors.InkPrimary
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Public,
+                                contentDescription = "Routing mode",
+                                tint = MariaColors.LuminousCyan,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = str.routingLabel(settings.routingMode),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MariaColors.InkPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = str.routingSubtitle(settings.routingMode),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MariaColors.InkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
                         }
-                        DropdownMenu(
-                            expanded = showModeMenu,
-                            onDismissRequest = { showModeMenu = false },
-                            containerColor = MariaColors.SurfaceElevated
-                        ) {
-                            RoutingMode.entries.forEach { mode ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text(str.routingLabel(mode), color = MariaColors.InkPrimary)
-                                            Text(
-                                                str.routingSubtitle(mode),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MariaColors.InkSecondary
-                                            )
-                                        }
-                                    },
-                                    onClick = {
-                                        onRoutingModeChange(mode)
-                                        showModeMenu = false
-                                    }
-                                )
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = MariaColors.InkSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                DropdownMenu(
+                    expanded = showModeMenu,
+                    onDismissRequest = { showModeMenu = false },
+                    containerColor = MariaColors.SurfaceElevated
+                ) {
+                    RoutingMode.entries.forEach { mode ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(str.routingLabel(mode), color = MariaColors.InkPrimary)
+                                    Text(
+                                        str.routingSubtitle(mode),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MariaColors.InkSecondary
+                                    )
+                                }
+                            },
+                            onClick = {
+                                onRoutingModeChange(mode)
+                                showModeMenu = false
                             }
-                        }
+                        )
                     }
                 }
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(22.dp))
 
             // Hero Hiddify-style 1-Tap Connect Ring
             CircularConnectRing(

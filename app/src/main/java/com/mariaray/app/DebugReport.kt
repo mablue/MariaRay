@@ -193,21 +193,8 @@ object DebugReport {
             results.joinToString(" | ")
         }
 
-        // 10. P2P Intranet Nostr Crypto, AES-256-GCM Room & BT Beacon Self-Test
-        out += test("P2P Nostr Mesh Crypto & BT Beacon") {
-            val id = com.mariaray.app.core.mesh.MeshCrypto.generateIdentity("TestNode")
-            val secret = com.mariaray.app.core.mesh.MeshCrypto.generateRoomSecret()
-            val cipher = com.mariaray.app.core.mesh.MeshCrypto.encryptText("hello-mesh", secret)
-            val plain = com.mariaray.app.core.mesh.MeshCrypto.decryptText(cipher, secret)
-            val ev = com.mariaray.app.core.mesh.MeshCrypto.createSignedEvent(id, "iran-survive", 44, cipher, true)
-            val verified = com.mariaray.app.core.mesh.MeshCrypto.verifyAndDecodeEvent(org.json.JSONObject(ev.rawJson))
-            val beacon = com.mariaray.app.core.mesh.MeshCrypto.encodeBluetoothBeacon("192.168.43.1", 4848)
-            val decodedBeacon = com.mariaray.app.core.mesh.MeshCrypto.parsePeerOrInvite("Galaxy $beacon")
-            require(plain == "hello-mesh" && verified != null && decodedBeacon is com.mariaray.app.core.mesh.ParsedMeshInvite.PeerEndpoint) {
-                "Mesh self-test failure"
-            }
-            "ecdsa=${verified.eventId.take(8)}, aesGcm=OK, beacon=$beacon->${decodedBeacon.endpoint}"
-        }
+        // 10. Comprehensive P2P Intranet Nostr Mesh, Loopback & Relays Diagnostic
+        out += com.mariaray.app.core.mesh.MeshDiagnostics.runSummaryForDebugReport(context)
 
         // 11. Upstream Core Release Checker Self-Test
         out += test("Upstream Core Release Checker") {

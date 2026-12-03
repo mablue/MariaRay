@@ -1,9 +1,10 @@
 package com.mariaray.app.core.mesh
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
-import android.os.Build
+import com.mariaray.app.MariaVpnService
 import com.mariaray.app.core.diagnostics.CrashAndLogStore
 import com.mariaray.app.core.parser.UnifiedConfigParser
 import com.mariaray.app.data.local.MariaDatabase
@@ -16,6 +17,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +27,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -33,11 +41,43 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.Inet4Address
 import java.net.Inet6Address
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.net.Proxy
+import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+enum class MeshConnectionTier {
+    DISCONNECTED,
+    CONNECTING,
+    PUBLIC_RELAY_VPN,
+    PUBLIC_RELAY_DIRECT,
+    LAN_MESH,
+    LOCAL_ONLY
+}
+
+enum class RelayLinkStatus {
+    IDLE,
+    CONNECTING,
+    CONNECTED,
+    ERROR
+}
+
+data class RelayEndpointStatus(
+    val url: String,
+    val isCustom: Boolean = false,
+    val viaVpn: Boolean = false,
+    val status: RelayLinkStatus = RelayLinkStatus.IDLE,
+    val latencyMs: Long = -1L,
+    val detail: String = "",
+    val updatedAtMs: Long = 0L
+)
 
 data class MeshRelayState(
     val isRunning: Boolean = false,
+    val isSyncing: Boolean = false,
     val port: Int = 0,
     val localIps: List<String> = emptyList(),
     val primaryEndpoint: String = "",
@@ -50,7 +90,13 @@ data class MeshRelayState(
     val bridgeSkin: String = "AUTO_ROTATE",
     val identityAlias: String = "",
     val identityShortPub: String = "",
-    val lastSyncMessage: String = "Relay ready"
+    val connectionTier: MeshConnectionTier = MeshConnectionTier.DISCONNECTED,
+    val connectedPublicRelays: Int = 0,
+    val connectedLanPeers: Int = 0,
+    val activeRelayHosts: List<String> = emptyList(),
+    val relayStatuses: List<RelayEndpointStatus> = emptyList(),
+    val customRelays: List<String> = emptyList(),
+    val lastSyncMessage: String = "Ready"
 )
 
 class MeshNetworkManager(context: Context) {
@@ -59,12 +105,33 @@ class MeshNetworkManager(context: Context) {
     private val prefs = UserPreferencesRepository(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val nsdManager = appContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
+    private val connManager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    private val syncMutex = Mutex()
+    private val snapshotMutex = Mutex()
 
-    private val wsClient = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
-        .writeTimeout(4, TimeUnit.SECONDS)
-        .build()
+    private val wsClient: OkHttpClient by lazy {
+        RelaySocketBuilders.buildDirectClient(connectTimeoutSec = 8L)
+    }
+
+    private val lanPeerClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(4, TimeUnit.SECONDS)
+            .build()
+    }
+
+    @Volatile private var cachedSocksClient: Pair<Int, OkHttpClient>? = null
+
+    private fun getSocksAwareClient(socksPort: Int): OkHttpClient {
+        if (socksPort <= 0) return wsClient
+        cachedSocksClient?.let { (port, client) ->
+            if (port == socksPort) return client
+        }
+        val created = RelaySocketBuilders.buildSocks5RemoteDnsClient(socksPort, connectTimeoutSec = 8L)
+        cachedSocksClient = socksPort to created
+        return created
+    }
 
     private val _state = MutableStateFlow(MeshRelayState())
     val state: StateFlow<MeshRelayState> = _state.asStateFlow()
@@ -74,12 +141,23 @@ class MeshNetworkManager(context: Context) {
     @Volatile private var bridgeServer: com.mariaray.app.core.stealth.FreedomBridgeServer? = null
     @Volatile private var bridgeSecretB64: String = ""
     @Volatile private var preferredBridgeSkinName: String = "AUTO_ROTATE"
+    @Volatile private var isSyncingNow: Boolean = false
+    @Volatile private var lastConnectedViaVpn: Boolean = false
+    @Volatile private var latestSyncSummary: String = "Ready"
+
     private var syncLoopJob: Job? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
-    private var discoveryListener: NsdManager.DiscoveryListener? = null
+    private val discoveryListeners = mutableListOf<NsdManager.DiscoveryListener>()
+    private val livePublicRelays = ConcurrentHashMap<String, WebSocket>()
+    private val relayViaVpnMap = ConcurrentHashMap<String, Boolean>()
+    private val relayStatusMap = ConcurrentHashMap<String, RelayEndpointStatus>()
+
+    fun localRelayPort(): Int = relayServer.boundPort
+    fun isLocalRelayRunning(): Boolean = relayServer.isRunning
+    fun activeIdentitySnapshot(): MeshIdentity? = currentIdentity
 
     private val relayServer = LocalNostrRelayServer(
-        onIncomingEvent = { decoded -> persistIncomingDecodedEvent(decoded) },
+        onIncomingEvent = { decoded -> persistIncomingDecodedEvent(decoded, fromPublicRelay = false) },
         onQueryEventsSince = { sinceSec ->
             db.meshDao().getEventsSince(sinceSec, 200).map { it.rawJson }
         },
@@ -101,7 +179,7 @@ class MeshNetworkManager(context: Context) {
                     db.meshDao().upsertPeer(
                         MeshPeerEntity(
                             endpoint = ep,
-                            label = "Gossip $ep",
+                            label = "Peer $ep",
                             discoverySource = "GOSSIP",
                             isOnline = false,
                             lastSeenAt = now,
@@ -119,23 +197,34 @@ class MeshNetworkManager(context: Context) {
         val settings = prefs.settings.first()
         stealthDiscoveryEnabled = settings.stealthDiscoveryEnabled
         preferredBridgeSkinName = settings.preferredSkin.name
+
         val loaded = MeshCrypto.loadIdentity(
             alias = settings.meshAlias,
             privB64 = settings.meshPrivateKeyB64,
             pubB64 = settings.meshPublicKeyB64
-        ) ?: MeshCrypto.generateIdentity("Node-${Build.MODEL.take(8)}").also { gen ->
-            prefs.saveMeshIdentity(gen.alias, gen.privateKeyB64, gen.publicKeyB64)
+        )
+        val resolvedIdentity = if (loaded != null) {
+            if (loaded.alias != settings.meshAlias) {
+                prefs.saveMeshIdentity(loaded.alias, loaded.privateKeyB64, loaded.publicKeyB64)
+            }
+            loaded
+        } else {
+            val customAlias = settings.meshAlias.trim().takeIf {
+                it.isNotBlank() && !it.startsWith("Node-")
+            }
+            MeshCrypto.generateIdentity(customAlias).also { gen ->
+                prefs.saveMeshIdentity(gen.alias, gen.privateKeyB64, gen.publicKeyB64)
+            }
         }
-        currentIdentity = loaded
+        currentIdentity = resolvedIdentity
 
-        // Seed core public survival channels if missing
         val now = System.currentTimeMillis()
         db.meshDao().insertChannelsIfMissing(
             listOf(
                 MeshChannelEntity(
                     channelId = "iran-survive",
                     name = "#iran-survive",
-                    description = "Open intranet & offline survival broadcast (signed Nostr gossip)",
+                    description = "Public survival room • auto-syncs via Public Nostr Relays, LAN & Hotspot",
                     isPrivate = false,
                     secretKeyB64 = "",
                     createdAt = now,
@@ -144,7 +233,7 @@ class MeshNetworkManager(context: Context) {
                 MeshChannelEntity(
                     channelId = "proxy-drop",
                     name = "#proxy-drop",
-                    description = "Share working VPN/anti-DPI configs peer-to-peer during blackouts",
+                    description = "Public proxy-sharing channel • drop or import verified configs",
                     isPrivate = false,
                     secretKeyB64 = "",
                     createdAt = now,
@@ -156,7 +245,7 @@ class MeshNetworkManager(context: Context) {
         if (settings.meshAutoRelay && !relayServer.isRunning) {
             startRelay(settings.meshRelayPort)
         } else {
-            refreshStateSnapshot("Initialized")
+            emitStateSnapshot("Ready")
         }
     }
 
@@ -169,13 +258,15 @@ class MeshNetworkManager(context: Context) {
             val port = relayServer.start(preferredPort)
             registerMdns(port)
             startMdnsDiscovery()
-            refreshStateSnapshot("Relay listening on :$port (Stealth=${stealthDiscoveryEnabled})")
+            emitStateSnapshot("Connecting fallbacks...")
 
             syncLoopJob?.cancel()
             syncLoopJob = scope.launch {
+                var firstPass = true
                 while (isActive && relayServer.isRunning) {
-                    syncAllPeersOnce()
-                    delay(10_000L)
+                    syncAllPeersOnce(deepLanScan = firstPass)
+                    firstPass = false
+                    delay(18_000L)
                 }
             }
         }
@@ -184,8 +275,9 @@ class MeshNetworkManager(context: Context) {
     fun stopRelay() {
         syncLoopJob?.cancel()
         stopMdns()
+        closePublicRelays()
         relayServer.stop()
-        refreshStateSnapshot("Relay paused")
+        refreshStateSnapshot("Mesh paused")
     }
 
     fun startFreedomBridge(
@@ -209,7 +301,7 @@ class MeshNetworkManager(context: Context) {
             )
             srv.start(preferredPort)
             bridgeServer = srv
-            refreshStateSnapshot("Freedom Bridge ON :${srv.boundPort} (${settings.preferredSkin.badge})")
+            refreshStateSnapshot("Freedom Bridge ON :${srv.boundPort}")
         }
     }
 
@@ -237,7 +329,15 @@ class MeshNetworkManager(context: Context) {
         val clean = newAlias.trim().take(24).ifBlank { return }
         prefs.setMeshAlias(clean)
         currentIdentity = currentIdentity?.copy(alias = clean)
-        refreshStateSnapshot("Alias updated to $clean")
+        refreshStateSnapshot("ID: $clean")
+    }
+
+    suspend fun regenerateAnonymousIdentity(): MeshIdentity {
+        val fresh = MeshCrypto.generateIdentity(null)
+        prefs.saveMeshIdentity(fresh.alias, fresh.privateKeyB64, fresh.publicKeyB64)
+        currentIdentity = fresh
+        refreshStateSnapshot("New ID: ${fresh.alias}")
+        return fresh
     }
 
     suspend fun sendMessage(channelId: String, text: String, attachedProxyUri: String = ""): Boolean {
@@ -255,7 +355,7 @@ class MeshNetworkManager(context: Context) {
         } else {
             bodyText
         }
-        val kind = if (ch.isPrivate) 44 else if (attachedProxyUri.isNotBlank()) 43 else 42
+        val kind = if (ch.isPrivate) 44 else 1
         val signed = MeshCrypto.createSignedEvent(
             identity = id,
             channelId = ch.channelId,
@@ -287,12 +387,24 @@ class MeshNetworkManager(context: Context) {
         if (relayServer.isRunning) {
             relayServer.broadcastEventJson(signed.rawJson)
         }
-        scope.launch { syncAllPeersOnce() }
+        // Only broadcast non-private (public) channel events to public Nostr relays
+        if (!ch.isPrivate) {
+            scope.launch {
+                if (livePublicRelays.isEmpty()) {
+                    connectPublicRelaysAndSync()
+                }
+                val wireFrame = """["EVENT",${signed.rawJson}]"""
+                livePublicRelays.values.forEach { ws ->
+                    runCatching { ws.send(wireFrame) }
+                }
+            }
+        }
+        scope.launch { syncAllPeersOnce(deepLanScan = false) }
         return true
     }
 
     suspend fun createChannel(name: String, isPrivate: Boolean): MeshChannelEntity {
-        val cleanName = name.trim().ifBlank { if (isPrivate) "Secure Group" else "channel" }
+        val cleanName = name.trim().ifBlank { if (isPrivate) "Private Group" else "channel" }
         val formattedName = if (!isPrivate && !cleanName.startsWith("#")) "#$cleanName" else cleanName
         val id = if (isPrivate) MeshCrypto.generateRoomId()
         else formattedName.lowercase().replace(Regex("[^a-z0-9_-]"), "-").trim('-').ifBlank { MeshCrypto.generateRoomId() }
@@ -301,7 +413,7 @@ class MeshNetworkManager(context: Context) {
         val entity = MeshChannelEntity(
             channelId = id,
             name = formattedName,
-            description = if (isPrivate) "AES-256-GCM Encrypted Private Mesh Group" else "Open P2P Nostr Channel",
+            description = if (isPrivate) "AES-256-GCM Encrypted Private Group" else "Public P2P & Nostr Channel",
             isPrivate = isPrivate,
             secretKeyB64 = secret,
             createdAt = now,
@@ -315,7 +427,7 @@ class MeshNetworkManager(context: Context) {
         val roomSeeds = db.meshDao().getAllChannels().mapNotNull { it.secretKeyB64.takeIf { s -> s.isNotBlank() } }
         val bridgeSeeds = db.polymorphDao().getRemoteBridges().mapNotNull { it.secretB64.takeIf { s -> s.isNotBlank() } }
         val parsed = MeshCrypto.parsePeerOrInvite(rawInput, extraSeeds = roomSeeds + bridgeSeeds)
-            ?: return "Unrecognized format. Paste IP:Port, stealth BT tag, st1:... bridge, or mray:// invite."
+            ?: return "Unrecognized format. Paste IP:Port, BT tag, st1:... bridge, or mray:// invite."
         val now = System.currentTimeMillis()
         return when (parsed) {
             is ParsedMeshInvite.PeerEndpoint -> {
@@ -330,8 +442,8 @@ class MeshNetworkManager(context: Context) {
                         syncedCount = 0
                     )
                 )
-                scope.launch { syncAllPeersOnce() }
-                "Added peer ${parsed.endpoint} (${parsed.source})"
+                scope.launch { syncAllPeersOnce(deepLanScan = false) }
+                "Added peer ${parsed.endpoint}"
             }
             is ParsedMeshInvite.BridgeInvite -> {
                 db.polymorphDao().upsertBridge(
@@ -346,7 +458,7 @@ class MeshNetworkManager(context: Context) {
                         createdAt = now
                     )
                 )
-                "Added Freedom Bridge '${parsed.alias}' (${parsed.endpoint}) [${parsed.skin}]"
+                "Added Freedom Bridge '${parsed.alias}'"
             }
             is ParsedMeshInvite.RoomInvite -> {
                 val isPriv = parsed.secretKeyB64.isNotBlank()
@@ -376,24 +488,122 @@ class MeshNetworkManager(context: Context) {
                         )
                     }
                 }
-                scope.launch { syncAllPeersOnce() }
+                scope.launch { syncAllPeersOnce(deepLanScan = false) }
                 "Joined ${parsed.name}"
             }
         }
     }
 
-    suspend fun removePeer(endpoint: String) {
-        db.meshDao().deletePeer(endpoint)
+    suspend fun addCustomRelay(rawInput: String): Result<String> {
+        val norm = MeshCrypto.normalizeRelayUrl(rawInput)
+            ?: return Result.failure(IllegalArgumentException("Invalid relay URL. Use ws://IP:port or wss://domain"))
+        prefs.addCustomMeshRelay(norm)
+        relayStatusMap[norm] = RelayEndpointStatus(
+            url = norm,
+            isCustom = true,
+            viaVpn = false,
+            status = RelayLinkStatus.IDLE,
+            detail = "Queued",
+            updatedAtMs = System.currentTimeMillis()
+        )
+        emitStateSnapshot(latestSyncSummary)
+        scope.launch { syncAllPeersOnce(deepLanScan = false) }
+        return Result.success(norm)
     }
 
-    suspend fun syncAllPeersOnce() {
-        val peers = db.meshDao().getAllPeers()
-        if (peers.isEmpty()) return
+    suspend fun removeCustomRelay(url: String) {
+        prefs.removeCustomMeshRelay(url)
+        livePublicRelays.remove(url)?.let { ws -> runCatching { ws.close(1000, "removed") } }
+        relayViaVpnMap.remove(url)
+        if (url !in PUBLIC_NOSTR_RELAYS) {
+            relayStatusMap.remove(url)
+        }
+        emitStateSnapshot(latestSyncSummary)
+    }
+
+    suspend fun removePeer(endpoint: String) {
+        db.meshDao().deletePeer(endpoint)
+        emitStateSnapshot(latestSyncSummary)
+    }
+
+    /**
+     * Fast ordered + parallel multi-fallback connect & sync:
+     * 1) Local gateways / Hotspot APs / Saved peers + optional fast /24 LAN sweep
+     * 2) Multi-mode mDNS discovery
+     * 3) Custom/Domestic Nostr Relays + Public Nostr Relays (VPN SOCKS5 with Remote DNS + Direct fallback)
+     */
+    suspend fun syncAllPeersOnce(deepLanScan: Boolean = false) {
+        syncMutex.withLock {
+            isSyncingNow = true
+            emitStateSnapshot("Trying LAN, Hotspot & Nostr Relays...")
+            try {
+                coroutineScope {
+                    val lanJob = async { syncLanAndHotspotFallbacks(deepLanScan = deepLanScan) }
+                    val publicJob = async { connectPublicRelaysAndSync() }
+                    val (lanOnline, lanNew) = lanJob.await()
+                    val publicConnected = publicJob.await()
+
+                    val summary = when {
+                        publicConnected > 0 && lanOnline > 0 ->
+                            "Connected: $publicConnected relay(s) + $lanOnline LAN peer(s)"
+                        publicConnected > 0 ->
+                            if (lastConnectedViaVpn) "Connected: $publicConnected relay(s) via VPN"
+                            else "Connected: $publicConnected relay(s) direct"
+                        lanOnline > 0 ->
+                            "LAN Mesh connected ($lanOnline peer(s), +$lanNew new)"
+                        else ->
+                            "Offline / Local Ready • No relays or LAN peers reachable"
+                    }
+                    isSyncingNow = false
+                    emitStateSnapshot(summary)
+                }
+            } catch (t: Throwable) {
+                isSyncingNow = false
+                emitStateSnapshot("Fallback retry queued (${t.message?.take(30) ?: "offline"})")
+            }
+        }
+    }
+
+    private suspend fun syncLanAndHotspotFallbacks(deepLanScan: Boolean): Pair<Int, Int> {
         val myIps = detectLocalIps().toSet()
-        val myPort = relayServer.boundPort
+        val myPort = if (relayServer.boundPort > 0) relayServer.boundPort else 4848
+
+        // Always try Android Hotspot / Wi-Fi Direct / Router gateway probes quickly
+        val candidateIps = LinkedHashSet<String>()
+        candidateIps.addAll(COMMON_HOTSPOT_GATEWAYS)
+        candidateIps.addAll(detectActiveGateways())
+        if (deepLanScan) {
+            candidateIps.addAll(sweepLocalSubnets(myIps, myPort))
+        } else {
+            // Fast 200ms TCP ping just on gateways/hotspot APs
+            val probed = probeTcpPort4848(candidateIps.toList(), myIps, myPort, timeoutMs = 220)
+            candidateIps.clear()
+            candidateIps.addAll(probed)
+        }
+
+        val now = System.currentTimeMillis()
+        for (ip in candidateIps) {
+            val ep = "$ip:$myPort"
+            if (db.meshDao().getAllPeers().none { it.endpoint == ep }) {
+                db.meshDao().upsertPeer(
+                    MeshPeerEntity(
+                        endpoint = ep,
+                        label = "LAN $ip",
+                        discoverySource = if (ip in COMMON_HOTSPOT_GATEWAYS) "HOTSPOT" else "LAN_AUTO",
+                        isOnline = false,
+                        lastSeenAt = now,
+                        lastSyncAt = 0L,
+                        syncedCount = 0
+                    )
+                )
+            }
+        }
+
+        val peers = db.meshDao().getAllPeers()
+        if (peers.isEmpty()) return 0 to 0
+
         var syncedPeers = 0
         var totalNew = 0
-
         for (peer in peers) {
             val host = peer.endpoint.substringBefore(":")
             if (host in myIps && peer.endpoint.endsWith(":$myPort")) continue
@@ -403,12 +613,357 @@ class MeshNetworkManager(context: Context) {
                 totalNew += res
             }
         }
-        val msg = if (syncedPeers > 0) {
-            "Synced $syncedPeers/${peers.size} peers (+$totalNew new msgs)"
-        } else {
-            "Scanning ${peers.size} peers on intranet/LAN..."
+        return syncedPeers to totalNew
+    }
+
+    private suspend fun sweepLocalSubnets(myIps: Set<String>, port: Int): List<String> {
+        val targets = mutableListOf<String>()
+        val ipv4s = myIps.filter { !it.contains(":") && !it.startsWith("127.") }
+        val prefixes = ipv4s.mapNotNull { ip ->
+            val parts = ip.split('.')
+            if (parts.size == 4) "${parts[0]}.${parts[1]}.${parts[2]}" else null
+        }.distinct().take(2)
+
+        for (prefix in prefixes) {
+            for (host in 1..254) {
+                val ip = "$prefix.$host"
+                if (ip !in myIps) targets.add(ip)
+            }
         }
-        refreshStateSnapshot(msg)
+        // Also prioritize common hotspot gateways outside active prefix
+        for (gw in COMMON_HOTSPOT_GATEWAYS) {
+            if (gw !in myIps && gw !in targets) targets.add(gw)
+        }
+        return probeTcpPort4848(targets, myIps, port, timeoutMs = 220)
+    }
+
+    private suspend fun probeTcpPort4848(
+        hosts: List<String>,
+        myIps: Set<String>,
+        port: Int,
+        timeoutMs: Int
+    ): List<String> = coroutineScope {
+        if (hosts.isEmpty()) return@coroutineScope emptyList()
+        val sem = Semaphore(32)
+        val targetPorts = listOf(port, 4848).distinct()
+        hosts.filter { it !in myIps }.map { ip ->
+            async {
+                sem.withPermit {
+                    for (p in targetPorts) {
+                        val ok = runCatching {
+                            Socket().use { s ->
+                                s.connect(InetSocketAddress(ip, p), timeoutMs)
+                                true
+                            }
+                        }.getOrDefault(false)
+                        if (ok) return@withPermit ip
+                    }
+                    null
+                }
+            }
+        }.awaitAll().filterNotNull().distinct()
+    }
+
+    private fun detectActiveGateways(): List<String> {
+        val cm = connManager ?: return emptyList()
+        val out = mutableListOf<String>()
+        runCatching {
+            val lp = cm.getLinkProperties(cm.activeNetwork) ?: return@runCatching
+            for (route in lp.routes) {
+                val gw = route.gateway as? Inet4Address ?: continue
+                val addr = gw.hostAddress ?: continue
+                if (!addr.startsWith("127.")) out.add(addr)
+            }
+            for (dns in lp.dnsServers) {
+                val d = (dns as? Inet4Address)?.hostAddress ?: continue
+                if (!d.startsWith("127.") && (d.startsWith("192.168.") || d.startsWith("10."))) {
+                    out.add(d)
+                }
+            }
+        }
+        return out.distinct()
+    }
+
+    private fun isLocalOrPrivateHost(url: String): Boolean {
+        val host = url.substringAfter("://").substringBefore("/").substringBeforeLast(":").trim('[', ']')
+        if (host.equals("localhost", ignoreCase = true) || host.endsWith(".local", ignoreCase = true)) return true
+        val parts = host.split('.')
+        if (parts.size == 4 && parts.all { it.toIntOrNull() != null }) {
+            val a = parts[0].toInt()
+            val b = parts[1].toInt()
+            return a == 10 || a == 127 || (a == 192 && b == 168) || (a == 172 && b in 16..31)
+        }
+        return false
+    }
+
+    /**
+     * Multi-fallback Nostr WebSocket relay connection:
+     * Combines user-added custom/domestic relays with built-in public Nostr relays.
+     * - Plain `ws://` / local/private LAN/Hotspot/intranet relays always connect direct first.
+     * - `wss://` relays try VPN SOCKS5 (with remote ATYP=0x03 DNS) first when VPN is running,
+     *   then fall back per-relay to Direct IPv4-first sockets.
+     */
+    private suspend fun connectPublicRelaysAndSync(): Int = coroutineScope {
+        val socksPort = MariaVpnService.activeSocksPortForBridge.takeIf { it > 0 } ?: 0
+        val useVpnRoute = socksPort > 0
+
+        val customRelays = prefs.settings.first().customMeshRelays
+            .mapNotNull { MeshCrypto.normalizeRelayUrl(it) }
+            .distinct()
+        val customSet = customRelays.toSet()
+        val allRelays = (customRelays + PUBLIC_NOSTR_RELAYS).distinct()
+
+        // Drop non-private relays only if route switched between VPN and Direct
+        livePublicRelays.keys.toList().forEach { openUrl ->
+            if (openUrl !in allRelays) {
+                livePublicRelays.remove(openUrl)?.let { ws -> runCatching { ws.close(1000, "removed") } }
+                relayViaVpnMap.remove(openUrl)
+            } else if (!isLocalOrPrivateHost(openUrl) && !openUrl.startsWith("ws://", true)) {
+                val wasVpn = relayViaVpnMap[openUrl] ?: false
+                if (wasVpn != useVpnRoute) {
+                    livePublicRelays.remove(openUrl)?.let { ws -> runCatching { ws.close(1000, "route-change") } }
+                    relayViaVpnMap.remove(openUrl)
+                }
+            }
+        }
+
+        // Push recent public events on already-open relays
+        val recentPublic = getRecentPublicRawEvents(limit = 10)
+        livePublicRelays.values.forEach { ws ->
+            for (raw in recentPublic) {
+                runCatching { ws.send("""["EVENT",$raw]""") }
+            }
+        }
+
+        val pending = allRelays.filter { !livePublicRelays.containsKey(it) }
+        if (pending.isEmpty()) {
+            lastConnectedViaVpn = relayViaVpnMap.values.any { it }
+            return@coroutineScope livePublicRelays.size
+        }
+
+        val directOnly = pending.filter { isLocalOrPrivateHost(it) || it.startsWith("ws://", ignoreCase = true) }
+        val tunneled = pending.filter { it !in directOnly }
+
+        if (useVpnRoute) {
+            coroutineScope {
+                val jDirect = async {
+                    if (directOnly.isNotEmpty()) connectRelayBatch(directOnly, customSet, wsClient, viaVpn = false, recentPublic = recentPublic)
+                }
+                val jVpn = async {
+                    if (tunneled.isNotEmpty()) connectRelayBatch(tunneled, customSet, getSocksAwareClient(socksPort), viaVpn = true, recentPublic = recentPublic)
+                }
+                jDirect.await()
+                jVpn.await()
+            }
+            // Per-relay Direct fallback for any non-private relay that failed over VPN SOCKS5
+            val retryDirect = pending.filter { !isLocalOrPrivateHost(it) && !livePublicRelays.containsKey(it) }
+            if (retryDirect.isNotEmpty()) {
+                connectRelayBatch(retryDirect, customSet, wsClient, viaVpn = false, recentPublic = recentPublic)
+            }
+        } else {
+            connectRelayBatch(pending, customSet, wsClient, viaVpn = false, recentPublic = recentPublic)
+        }
+
+        lastConnectedViaVpn = relayViaVpnMap.values.any { it }
+        livePublicRelays.size
+    }
+
+    private suspend fun connectRelayBatch(
+        urls: List<String>,
+        customSet: Set<String>,
+        client: OkHttpClient,
+        viaVpn: Boolean,
+        recentPublic: List<String>
+    ): Int = coroutineScope {
+        if (urls.isEmpty()) return@coroutineScope 0
+        val connectedCount = AtomicInteger(0)
+        val channelIds = db.meshDao().getAllChannels().filter { !it.isPrivate }.map { it.channelId }
+        val tagFilters = (listOf("mariaray-mesh") + channelIds.map { "mariaray-$it" }).distinct()
+
+        urls.map { url ->
+            async {
+                val isCustom = url in customSet
+                val startedAt = System.currentTimeMillis()
+                relayStatusMap[url] = RelayEndpointStatus(
+                    url = url,
+                    isCustom = isCustom,
+                    viaVpn = viaVpn,
+                    status = RelayLinkStatus.CONNECTING,
+                    latencyMs = -1L,
+                    detail = if (viaVpn) "Connecting via VPN..." else "Connecting direct...",
+                    updatedAtMs = startedAt
+                )
+                refreshStateSnapshot(latestSyncSummary)
+
+                val ready = CompletableDeferred<Boolean>()
+                val ws = client.newWebSocket(
+                    Request.Builder().url(url).build(),
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            val latency = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                            livePublicRelays[url] = webSocket
+                            relayViaVpnMap[url] = viaVpn
+                            connectedCount.incrementAndGet()
+                            relayStatusMap[url] = RelayEndpointStatus(
+                                url = url,
+                                isCustom = isCustom,
+                                viaVpn = viaVpn,
+                                status = RelayLinkStatus.CONNECTED,
+                                latencyMs = latency,
+                                detail = if (viaVpn) "Connected via VPN (${latency}ms)" else "Connected direct (${latency}ms)",
+                                updatedAtMs = System.currentTimeMillis()
+                            )
+                            CrashAndLogStore.recordEvent(
+                                "MESH_PUBLIC",
+                                "Connected relay $url (viaVpn=$viaVpn, ${latency}ms)"
+                            )
+                            val sinceSec = ((System.currentTimeMillis() / 1000L) - 7 * 86_400L).coerceAtLeast(0L)
+                            val filter = JSONObject().apply {
+                                put("kinds", JSONArray().put(1).put(42).put(43))
+                                put("#t", JSONArray(tagFilters))
+                                put("since", sinceSec)
+                                put("limit", 80)
+                            }
+                            webSocket.send(JSONArray().put("REQ").put("mray_pub").put(filter).toString())
+                            for (raw in recentPublic) {
+                                runCatching { webSocket.send("""["EVENT",$raw]""") }
+                            }
+                            if (!ready.isCompleted) ready.complete(true)
+                            refreshStateSnapshot(latestSyncSummary)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            scope.launch {
+                                val arr = runCatching { JSONArray(text) }.getOrNull() ?: return@launch
+                                when (arr.optString(0)) {
+                                    "EVENT" -> {
+                                        val obj = arr.optJSONObject(2) ?: return@launch
+                                        if (!MeshCrypto.isMariaRayTaggedEvent(obj)) return@launch
+                                        val decoded = MeshCrypto.verifyAndDecodeEvent(obj) ?: return@launch
+                                        val isNew = persistIncomingDecodedEvent(decoded, fromPublicRelay = true)
+                                        if (isNew && relayServer.isRunning) {
+                                            relayServer.broadcastEventJson(decoded.rawJson)
+                                        }
+                                    }
+                                    "EOSE" -> {
+                                        refreshStateSnapshot(latestSyncSummary)
+                                    }
+                                    "OK" -> {
+                                        val evId = arr.optString(1).take(8)
+                                        val accepted = arr.optBoolean(2, true)
+                                        val reason = arr.optString(3)
+                                        if (!accepted) {
+                                            CrashAndLogStore.recordEvent("MESH_RELAY_REJECT", "$url rejected $evId: $reason")
+                                            val cur = relayStatusMap[url]
+                                            if (cur != null) {
+                                                relayStatusMap[url] = cur.copy(
+                                                    detail = "OK=false: ${reason.take(48)}",
+                                                    updatedAtMs = System.currentTimeMillis()
+                                                )
+                                                refreshStateSnapshot(latestSyncSummary)
+                                            }
+                                        }
+                                    }
+                                    "NOTICE" -> {
+                                        val notice = arr.optString(1)
+                                        CrashAndLogStore.recordEvent("MESH_NOTICE", "$url NOTICE: $notice")
+                                        val cur = relayStatusMap[url]
+                                        if (cur != null && notice.isNotBlank()) {
+                                            relayStatusMap[url] = cur.copy(
+                                                detail = "Notice: ${notice.take(52)}",
+                                                updatedAtMs = System.currentTimeMillis()
+                                            )
+                                            refreshStateSnapshot(latestSyncSummary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                            livePublicRelays.remove(url)
+                            relayViaVpnMap.remove(url)
+                            val detail = buildString {
+                                if (response != null) append("HTTP ${response.code} ${response.message}".trim())
+                                else append("${t.javaClass.simpleName}: ${t.message?.take(64) ?: "connection error"}")
+                            }
+                            CrashAndLogStore.recordEvent("MESH_ERR", "$url failed (viaVpn=$viaVpn): $detail")
+                            relayStatusMap[url] = RelayEndpointStatus(
+                                url = url,
+                                isCustom = isCustom,
+                                viaVpn = viaVpn,
+                                status = RelayLinkStatus.ERROR,
+                                latencyMs = System.currentTimeMillis() - startedAt,
+                                detail = detail,
+                                updatedAtMs = System.currentTimeMillis()
+                            )
+                            if (!ready.isCompleted) ready.complete(false)
+                            refreshStateSnapshot(latestSyncSummary)
+                        }
+
+                        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                            livePublicRelays.remove(url)
+                            relayViaVpnMap.remove(url)
+                            if (!ready.isCompleted) {
+                                relayStatusMap[url] = RelayEndpointStatus(
+                                    url = url,
+                                    isCustom = isCustom,
+                                    viaVpn = viaVpn,
+                                    status = RelayLinkStatus.ERROR,
+                                    latencyMs = System.currentTimeMillis() - startedAt,
+                                    detail = "Closed ($code ${reason.take(40)})",
+                                    updatedAtMs = System.currentTimeMillis()
+                                )
+                                ready.complete(false)
+                            }
+                            refreshStateSnapshot(latestSyncSummary)
+                        }
+                    }
+                )
+                val ok = withTimeoutOrNull(8500L) { ready.await() } ?: false
+                if (!ok) {
+                    livePublicRelays.remove(url)
+                    relayViaVpnMap.remove(url)
+                    val cur = relayStatusMap[url]
+                    if (cur == null || cur.status == RelayLinkStatus.CONNECTING) {
+                        val routeStr = if (viaVpn) "VPN" else "direct"
+                        relayStatusMap[url] = RelayEndpointStatus(
+                            url = url,
+                            isCustom = isCustom,
+                            viaVpn = viaVpn,
+                            status = RelayLinkStatus.ERROR,
+                            latencyMs = System.currentTimeMillis() - startedAt,
+                            detail = "Timeout ($routeStr 8.5s)",
+                            updatedAtMs = System.currentTimeMillis()
+                        )
+                        CrashAndLogStore.recordEvent("MESH_ERR", "$url timed out ($routeStr 8.5s)")
+                    }
+                    runCatching { ws.cancel() }
+                }
+            }
+        }.awaitAll()
+
+        livePublicRelays.size
+    }
+
+    private suspend fun getRecentPublicRawEvents(limit: Int): List<String> {
+        val publicChannelIds = db.meshDao().getAllChannels().filter { !it.isPrivate }.map { it.channelId }.toSet()
+        val sinceSec = ((System.currentTimeMillis() / 1000L) - 86_400L).coerceAtLeast(0L)
+        return db.meshDao().getEventsSince(sinceSec, 60)
+            .filter { it.channelId in publicChannelIds && !it.plaintext.startsWith("[Encrypted") }
+            .take(limit)
+            .map { it.rawJson }
+    }
+
+    private fun closePublicRelays() {
+        livePublicRelays.values.toList().forEach { ws -> runCatching { ws.close(1000, "paused") } }
+        livePublicRelays.clear()
+        relayViaVpnMap.clear()
+        relayStatusMap.replaceAll { _, s ->
+            if (s.status == RelayLinkStatus.CONNECTED || s.status == RelayLinkStatus.CONNECTING) {
+                s.copy(status = RelayLinkStatus.IDLE, detail = "Paused", updatedAtMs = System.currentTimeMillis())
+            } else s
+        }
     }
 
     private suspend fun syncWithSinglePeer(peer: MeshPeerEntity): Int {
@@ -418,7 +973,7 @@ class MeshNetworkManager(context: Context) {
         val recentEvents = db.meshDao().getEventsSince(0L, 60)
         val knownPeers = db.meshDao().getAllPeers().map { it.endpoint }.take(20)
 
-        val ws = wsClient.newWebSocket(
+        val ws = lanPeerClient.newWebSocket(
             Request.Builder().url(wsUrl).build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -428,7 +983,7 @@ class MeshNetworkManager(context: Context) {
                     )
                     for (ev in recentEvents) {
                         runCatching {
-                            webSocket.send(JSONArray().put("EVENT").put(JSONObject(ev.rawJson)).toString())
+                            webSocket.send("""["EVENT",${ev.rawJson}]""")
                         }
                     }
                     if (knownPeers.isNotEmpty()) {
@@ -443,7 +998,7 @@ class MeshNetworkManager(context: Context) {
                             "EVENT" -> {
                                 val obj = arr.optJSONObject(2) ?: return@launch
                                 val decoded = MeshCrypto.verifyAndDecodeEvent(obj) ?: return@launch
-                                if (persistIncomingDecodedEvent(decoded)) {
+                                if (persistIncomingDecodedEvent(decoded, fromPublicRelay = false)) {
                                     newlyInserted++
                                 }
                             }
@@ -457,7 +1012,7 @@ class MeshNetworkManager(context: Context) {
                                     val ex = db.meshDao().getAllPeers().firstOrNull { it.endpoint == ep }
                                     if (ex == null) {
                                         db.meshDao().upsertPeer(
-                                            MeshPeerEntity(ep, "Gossip $ep", "GOSSIP", false, now, 0L, 0)
+                                            MeshPeerEntity(ep, "Peer $ep", "GOSSIP", false, now, 0L, 0)
                                         )
                                     }
                                 }
@@ -480,7 +1035,7 @@ class MeshNetworkManager(context: Context) {
             }
         )
 
-        val result = withTimeoutOrNull(4500L) { done.await() } ?: -1
+        val result = withTimeoutOrNull(3500L) { done.await() } ?: -1
         runCatching { ws.cancel() }
         val now = System.currentTimeMillis()
         db.meshDao().upsertPeer(
@@ -494,30 +1049,32 @@ class MeshNetworkManager(context: Context) {
         return result
     }
 
-    private suspend fun persistIncomingDecodedEvent(decoded: DecodedMeshEvent): Boolean {
+    private suspend fun persistIncomingDecodedEvent(
+        decoded: DecodedMeshEvent,
+        fromPublicRelay: Boolean
+    ): Boolean {
         if (db.meshDao().hasEvent(decoded.eventId)) return false
 
         val existingChannel = db.meshDao().getChannel(decoded.channelId)
         val plaintext = if (decoded.isEncrypted) {
+            if (fromPublicRelay) return false // Never mix private rooms with public relays unless peer-synced
             if (existingChannel != null && existingChannel.secretKeyB64.isNotBlank()) {
                 MeshCrypto.decryptText(decoded.content, existingChannel.secretKeyB64)
                     ?: "[Encrypted message — room key required]"
             } else {
-                // Blind store-and-forward relay for unknown private rooms!
                 "[Encrypted relay envelope]"
             }
         } else {
             decoded.content
         }
 
-        // Only auto-create public channels when receiving unknown open channel IDs
         if (existingChannel == null && !decoded.isEncrypted) {
             val now = System.currentTimeMillis()
             db.meshDao().upsertChannel(
                 MeshChannelEntity(
                     channelId = decoded.channelId,
                     name = "#${decoded.channelId}",
-                    description = "Discovered via P2P Nostr mesh",
+                    description = "Discovered via Nostr mesh",
                     isPrivate = false,
                     secretKeyB64 = "",
                     createdAt = now,
@@ -554,11 +1111,11 @@ class MeshNetworkManager(context: Context) {
     private fun registerMdns(port: Int) {
         val mgr = nsdManager ?: return
         runCatching { registrationListener?.let { mgr.unregisterService(it) } }
-        val alias = currentIdentity?.alias?.replace(Regex("[^A-Za-z0-9_-]"), "")?.take(12).orEmpty().ifBlank { "Node" }
+        val alias = currentIdentity?.alias?.replace(Regex("[^A-Za-z0-9_-]"), "")?.take(12).orEmpty().ifBlank { "Anon" }
         val activeType = if (stealthDiscoveryEnabled) {
             MeshCrypto.stealthMdnsServiceType()
         } else {
-            "_mariaray-nostr._tcp."
+            STANDARD_MDNS_TYPE
         }
         val activeName = if (stealthDiscoveryEnabled) {
             val tag = MeshCrypto.sha256Hex("${alias}:$port".toByteArray()).take(6)
@@ -586,97 +1143,145 @@ class MeshNetworkManager(context: Context) {
     @Suppress("DEPRECATION")
     private fun startMdnsDiscovery() {
         val mgr = nsdManager ?: return
-        runCatching { discoveryListener?.let { mgr.stopServiceDiscovery(it) } }
-        val targetType = if (stealthDiscoveryEnabled) {
-            MeshCrypto.stealthMdnsServiceType()
-        } else {
-            "_mariaray-nostr._tcp."
-        }
-        val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(regType: String) {}
-            override fun onServiceFound(service: NsdServiceInfo) {
-                val foundType = service.serviceType
-                val matchesTarget = foundType.contains(targetType.trimEnd('.')) || foundType.contains("mariaray-nostr")
-                if (!matchesTarget) return
-                runCatching {
-                    mgr.resolveService(service, object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
-                        override fun onServiceResolved(resolved: NsdServiceInfo) {
-                            val host = resolved.host?.hostAddress ?: return
-                            val p = resolved.port
-                            val myIps = detectLocalIps().toSet()
-                            if (host in myIps && p == relayServer.boundPort) return
-                            val ep = if (host.contains(":")) "[$host]:$p" else "$host:$p"
-                            scope.launch {
-                                val now = System.currentTimeMillis()
-                                db.meshDao().upsertPeer(
-                                    MeshPeerEntity(
-                                        endpoint = ep,
-                                        label = resolved.serviceName.ifBlank { "LAN Peer" },
-                                        discoverySource = if (stealthDiscoveryEnabled) "MDNS_STEALTH" else "MDNS",
-                                        isOnline = true,
-                                        lastSeenAt = now,
-                                        lastSyncAt = 0L,
-                                        syncedCount = 0
+        discoveryListeners.forEach { runCatching { mgr.stopServiceDiscovery(it) } }
+        discoveryListeners.clear()
+
+        val now = System.currentTimeMillis()
+        val types = listOf(
+            MeshCrypto.stealthMdnsServiceType(nowMs = now),
+            MeshCrypto.stealthMdnsServiceType(nowMs = now - 600_000L),
+            STANDARD_MDNS_TYPE
+        ).distinct()
+
+        for (targetType in types) {
+            val listener = object : NsdManager.DiscoveryListener {
+                override fun onDiscoveryStarted(regType: String) {}
+                override fun onServiceFound(service: NsdServiceInfo) {
+                    runCatching {
+                        mgr.resolveService(service, object : NsdManager.ResolveListener {
+                            override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
+                            override fun onServiceResolved(resolved: NsdServiceInfo) {
+                                val host = resolved.host?.hostAddress ?: return
+                                val p = resolved.port
+                                val myIps = detectLocalIps().toSet()
+                                if (host in myIps && p == relayServer.boundPort) return
+                                val ep = if (host.contains(":")) "[$host]:$p" else "$host:$p"
+                                scope.launch {
+                                    val ts = System.currentTimeMillis()
+                                    db.meshDao().upsertPeer(
+                                        MeshPeerEntity(
+                                            endpoint = ep,
+                                            label = resolved.serviceName.ifBlank { "LAN Peer" },
+                                            discoverySource = if (targetType == STANDARD_MDNS_TYPE) "MDNS" else "MDNS_STEALTH",
+                                            isOnline = true,
+                                            lastSeenAt = ts,
+                                            lastSyncAt = 0L,
+                                            syncedCount = 0
+                                        )
                                     )
-                                )
+                                }
                             }
-                        }
-                    })
+                        })
+                    }
                 }
+                override fun onServiceLost(service: NsdServiceInfo) {}
+                override fun onDiscoveryStopped(serviceType: String) {}
+                override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
+                override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
             }
-            override fun onServiceLost(service: NsdServiceInfo) {}
-            override fun onDiscoveryStopped(serviceType: String) {}
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+            discoveryListeners.add(listener)
+            runCatching { mgr.discoverServices(targetType, NsdManager.PROTOCOL_DNS_SD, listener) }
         }
-        discoveryListener = listener
-        runCatching { mgr.discoverServices(targetType, NsdManager.PROTOCOL_DNS_SD, listener) }
     }
 
     private fun stopMdns() {
         val mgr = nsdManager ?: return
         runCatching { registrationListener?.let { mgr.unregisterService(it) } }
-        runCatching { discoveryListener?.let { mgr.stopServiceDiscovery(it) } }
+        discoveryListeners.forEach { runCatching { mgr.stopServiceDiscovery(it) } }
+        discoveryListeners.clear()
         registrationListener = null
-        discoveryListener = null
     }
 
     private fun refreshStateSnapshot(syncMsg: String) {
-        val ips = detectLocalIps()
-        val port = if (relayServer.boundPort > 0) relayServer.boundPort else 4848
-        val primaryIp = ips.firstOrNull { !it.contains(":") } ?: ips.firstOrNull() ?: "127.0.0.1"
-        val primaryEp = if (primaryIp.contains(":")) "[$primaryIp]:$port" else "$primaryIp:$port"
-        val beacon = MeshCrypto.encodeStealthBluetoothBeacon(primaryIp, port)
-        val id = currentIdentity
-        val bRunning = bridgeServer?.isRunning == true
-        val bPort = bridgeServer?.boundPort ?: 5858
-        val bEp = if (primaryIp.contains(":")) "[$primaryIp]:$bPort" else "$primaryIp:$bPort"
-        val bToken = if (bRunning && bridgeSecretB64.isNotBlank()) {
-            MeshCrypto.buildBridgeInviteToken(
-                bridgeId = MeshCrypto.sha256Hex(bEp.toByteArray()).take(10),
-                alias = id?.alias ?: "BridgeNode",
-                endpoint = bEp,
-                skin = preferredBridgeSkinName,
-                secretB64 = bridgeSecretB64
+        latestSyncSummary = syncMsg
+        scope.launch(Dispatchers.IO) {
+            emitStateSnapshot(syncMsg)
+        }
+    }
+
+    private suspend fun emitStateSnapshot(syncMsg: String) {
+        latestSyncSummary = syncMsg
+        snapshotMutex.withLock {
+            val ips = detectLocalIps()
+            val port = if (relayServer.boundPort > 0) relayServer.boundPort else 4848
+            val primaryIp = ips.firstOrNull { !it.contains(":") } ?: ips.firstOrNull() ?: "127.0.0.1"
+            val primaryEp = if (primaryIp.contains(":")) "[$primaryIp]:$port" else "$primaryIp:$port"
+            val beacon = MeshCrypto.encodeStealthBluetoothBeacon(primaryIp, port)
+            val id = currentIdentity
+            val bRunning = bridgeServer?.isRunning == true
+            val bPort = bridgeServer?.boundPort ?: 5858
+            val bEp = if (primaryIp.contains(":")) "[$primaryIp]:$bPort" else "$primaryIp:$bPort"
+            val bToken = if (bRunning && bridgeSecretB64.isNotBlank()) {
+                MeshCrypto.buildBridgeInviteToken(
+                    bridgeId = MeshCrypto.sha256Hex(bEp.toByteArray()).take(10),
+                    alias = id?.alias ?: "Anon-Bridge",
+                    endpoint = bEp,
+                    skin = preferredBridgeSkinName,
+                    secretB64 = bridgeSecretB64
+                )
+            } else ""
+
+            val customList = runCatching {
+                prefs.settings.first().customMeshRelays
+            }.getOrDefault(emptyList())
+            val customSet = customList.toSet()
+            val orderedUrls = (customList + PUBLIC_NOSTR_RELAYS).distinct()
+            val statuses = orderedUrls.map { url ->
+                relayStatusMap[url] ?: RelayEndpointStatus(
+                    url = url,
+                    isCustom = url in customSet,
+                    status = if (livePublicRelays.containsKey(url)) RelayLinkStatus.CONNECTED else RelayLinkStatus.IDLE,
+                    detail = if (livePublicRelays.containsKey(url)) "Connected" else "Idle"
+                )
+            }
+
+            val lanOnline = runCatching { db.meshDao().getAllPeers().count { it.isOnline } }.getOrDefault(0)
+            val pubCount = livePublicRelays.size
+            val tier = when {
+                !relayServer.isRunning -> MeshConnectionTier.DISCONNECTED
+                isSyncingNow && pubCount == 0 && lanOnline == 0 -> MeshConnectionTier.CONNECTING
+                pubCount > 0 && relayViaVpnMap.values.any { it } -> MeshConnectionTier.PUBLIC_RELAY_VPN
+                pubCount > 0 -> MeshConnectionTier.PUBLIC_RELAY_DIRECT
+                lanOnline > 0 -> MeshConnectionTier.LAN_MESH
+                else -> MeshConnectionTier.LOCAL_ONLY
+            }
+
+            _state.value = MeshRelayState(
+                isRunning = relayServer.isRunning,
+                isSyncing = isSyncingNow,
+                port = port,
+                localIps = ips,
+                primaryEndpoint = primaryEp,
+                bluetoothBeacon = beacon,
+                mdnsActive = registrationListener != null,
+                isStealthDiscovery = stealthDiscoveryEnabled,
+                bridgeRunning = bRunning,
+                bridgePort = bPort,
+                bridgeInviteToken = bToken,
+                bridgeSkin = preferredBridgeSkinName,
+                identityAlias = id?.alias ?: "Anon",
+                identityShortPub = id?.pubIdHex?.take(12).orEmpty(),
+                connectionTier = tier,
+                connectedPublicRelays = pubCount,
+                connectedLanPeers = lanOnline,
+                activeRelayHosts = livePublicRelays.keys.map {
+                    it.removePrefix("wss://").removePrefix("ws://")
+                }.sorted(),
+                relayStatuses = statuses,
+                customRelays = customList,
+                lastSyncMessage = syncMsg
             )
-        } else ""
-        _state.value = MeshRelayState(
-            isRunning = relayServer.isRunning,
-            port = port,
-            localIps = ips,
-            primaryEndpoint = primaryEp,
-            bluetoothBeacon = beacon,
-            mdnsActive = registrationListener != null,
-            isStealthDiscovery = stealthDiscoveryEnabled,
-            bridgeRunning = bRunning,
-            bridgePort = bPort,
-            bridgeInviteToken = bToken,
-            bridgeSkin = preferredBridgeSkinName,
-            identityAlias = id?.alias ?: "MariaNode",
-            identityShortPub = id?.pubIdHex?.take(12).orEmpty(),
-            lastSyncMessage = syncMsg
-        )
+        }
     }
 
     fun detectLocalIps(): List<String> {
@@ -700,5 +1305,28 @@ class MeshNetworkManager(context: Context) {
             }
         }
         return (v4 + v6).distinct()
+    }
+
+    companion object {
+        private const val STANDARD_MDNS_TYPE = "_mariaray-nostr._tcp."
+        val COMMON_HOTSPOT_GATEWAYS = listOf(
+            "192.168.43.1",
+            "192.168.49.1",
+            "192.168.137.1"
+        )
+        val PUBLIC_NOSTR_RELAYS = listOf(
+            "wss://relay.damus.io",
+            "wss://nos.lol",
+            "wss://relay.primal.net",
+            "wss://nostr.mom",
+            "wss://offchain.pub"
+        )
+
+        @Volatile private var singleton: MeshNetworkManager? = null
+
+        fun getInstance(context: Context): MeshNetworkManager =
+            singleton ?: synchronized(this) {
+                singleton ?: MeshNetworkManager(context.applicationContext).also { singleton = it }
+            }
     }
 }
