@@ -32,6 +32,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
+          cache-write-only: true
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
@@ -172,7 +173,8 @@ jobs:
           AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)
 
           echo "=== 1) Cafe Bazaar Split Release APKs (minified + unique ABI versionCodes) ==="
-          gradle :app:assembleRelease -PsplitApks=true -PtargetStore=bazaar --no-daemon --build-cache
+          rm -rf app/build/outputs/apk/release
+          ./gradlew :app:assembleRelease -PsplitApks=true -PtargetStore=bazaar --no-daemon --build-cache --rerun-tasks --stacktrace
           shopt -s nullglob
           for f in app/build/outputs/apk/release/app-*-release.apk; do
             base=$(basename "$f")
@@ -183,7 +185,8 @@ jobs:
           done
 
           echo "=== 2) Myket Split Release APKs (minified + unique ABI versionCodes) ==="
-          gradle :app:assembleRelease -PsplitApks=true -PtargetStore=myket --no-daemon --build-cache
+          rm -rf app/build/outputs/apk/release
+          ./gradlew :app:assembleRelease -PsplitApks=true -PtargetStore=myket --no-daemon --build-cache --rerun-tasks --stacktrace
           for f in app/build/outputs/apk/release/app-*-release.apk; do
             base=$(basename "$f")
             abi=$(echo "$base" | sed -E 's/^app-(.+)-release\.apk$/\1/')
@@ -192,7 +195,7 @@ jobs:
           done
 
           echo "=== 3) Cafe Bazaar Android App Bundle (.aab) ==="
-          gradle :app:bundleRelease -PtargetStore=bazaar --no-daemon --build-cache
+          ./gradlew :app:bundleRelease -PtargetStore=bazaar --no-daemon --build-cache --stacktrace
           AAB_BAZAAR="dist-release/mariaray-${VER}-${SHA}-bazaar.aab"
           cp app/build/outputs/bundle/release/app-release.aab "$AAB_BAZAAR"
 
@@ -220,11 +223,12 @@ jobs:
           cp "${BIN_FILES[0]}" "dist-release/mariaray-${VER}-${SHA}-bazaar.bin"
 
           echo "=== 5) Google Play Android App Bundle (.aab) ==="
-          gradle :app:bundleRelease -PtargetStore=play --no-daemon --build-cache
+          ./gradlew :app:bundleRelease -PtargetStore=play --no-daemon --build-cache --stacktrace
           cp app/build/outputs/bundle/release/app-release.aab "dist-release/mariaray-${VER}-${SHA}-play.aab"
 
           echo "=== 6) Universal All-Stores Sideload APK ==="
-          gradle :app:assembleRelease -PtargetStore=all --no-daemon --build-cache
+          rm -rf app/build/outputs/apk/release
+          ./gradlew :app:assembleRelease -PtargetStore=all --no-daemon --build-cache --rerun-tasks --stacktrace
           cp app/build/outputs/apk/release/app-release.apk "dist-release/mariaray-${VER}-${SHA}-universal-release.apk"
 
           (cd dist-release && sha256sum *.apk *.aab *.bin > SHA256SUMS.txt)
@@ -234,8 +238,6 @@ jobs:
           echo "ver=$VER" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
 
-      # No actions/upload-artifact (zero 600MB Actions zip quota bloat).
-      # Publish signed minified APKs, AABs, and Cafe Bazaar .bin directly to GitHub Releases.
       - name: Publish Tagged GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
