@@ -221,7 +221,7 @@ object DebugReport {
             val runner = DualCoreRunner(context)
             val caps = runner.capabilities()
             val hevStatsOk = runCatching {
-                org.amnezia.awg.hevtunnel.TProxyService.TProxyGetStats() != null
+                com.mariaray.app.core.engine.HevTunnelBridge.getStats() != null
             }.getOrDefault(false)
             require(caps.hasAnyCore) { "No native cores found in nativeLibraryDir" }
             "singBox=${caps.singBoxVersion}, xray=${caps.xrayVersion}, hevTunnelJni=$hevStatsOk, vpnPrepared=$vpnReady"

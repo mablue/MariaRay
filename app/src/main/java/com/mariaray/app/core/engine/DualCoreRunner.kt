@@ -21,7 +21,6 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.SSLSocketFactory
 
 data class CoreCapabilities(
     val singBoxPath: String?,
@@ -78,15 +77,19 @@ class DualCoreRunner(private val context: Context) {
     fun tcpAndTlsPreFlight(proxy: ParsedProxy, timeoutMs: Int = 1800): Int {
         val start = System.currentTimeMillis()
         return try {
+            // UDP/QUIC protocols (Hysteria2, TUIC, WireGuard) don't listen on TCP;
+            // verify host resolution and give a neutral pre-flight latency so Stage 2 sing-box can probe them.
+            if (proxy.transport.equals("quic", ignoreCase = true) ||
+                proxy.transport.equals("udp", ignoreCase = true)
+            ) {
+                java.net.InetAddress.getByName(proxy.host)
+                val dnsMs = (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
+                return maxOf(dnsMs, 80)
+            }
+            // Measure uniform TCP connect RTT across all TCP protocols without penalizing TLS/Reality
+            // nodes with JVM TLS handshake RTTs or rejecting Reality / allowInsecure certs early.
             Socket().use { sock ->
                 sock.connect(InetSocketAddress(proxy.host, proxy.port), timeoutMs)
-                sock.soTimeout = timeoutMs
-                if (proxy.security == "tls" || proxy.security == "reality") {
-                    val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
-                    (factory.createSocket(sock, proxy.sni.ifBlank { proxy.host }, proxy.port, true) as javax.net.ssl.SSLSocket).use { ssl ->
-                        ssl.startHandshake()
-                    }
-                }
             }
             (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
         } catch (_: Exception) {

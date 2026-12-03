@@ -122,7 +122,12 @@ class FastFilterEngine(private val context: Context) {
 
         if (cancelled) throw CancellationException("Stopped by user")
 
-        val sortedTcp = tcpPassed.sortedBy { it.second.first }.take(180)
+        val sortedTcp = selectBalancedByProtocol(
+            items = tcpPassed.toList(),
+            limit = 180,
+            protocolOf = { it.first.protocol },
+            pingOf = { it.second.first }
+        )
         stats = stats.copy(tcpPassed = sortedTcp.size)
 
         val now = System.currentTimeMillis()
@@ -195,7 +200,12 @@ class FastFilterEngine(private val context: Context) {
 
         if (cancelled) throw CancellationException("Stopped by user")
 
-        val sortedHttp = httpPassed.sortedBy { it.second.pingMs }.take(24)
+        val sortedHttp = selectBalancedByProtocol(
+            items = httpPassed.toList(),
+            limit = 24,
+            protocolOf = { it.first.protocol },
+            pingOf = { it.second.pingMs }
+        )
         stats = stats.copy(httpPassed = httpPassed.size)
 
         if (sortedHttp.isEmpty() && !caps.hasAnyCore) {
@@ -461,5 +471,40 @@ class FastFilterEngine(private val context: Context) {
             db.proxyDao().upsertAll(list)
         }
         list.count { it.pingMs > 0 }
+    }
+
+    /**
+     * Round-robin selection across protocol buckets (each sorted by ascending latency)
+     * so high-volume/low-RTT protocols like Shadowsocks cannot crowd out VLESS, Trojan,
+     * VMess, Hysteria2, TUIC, or WireGuard before real throughput & app-matrix checks.
+     */
+    private fun <T> selectBalancedByProtocol(
+        items: List<T>,
+        limit: Int,
+        protocolOf: (T) -> com.mariaray.app.data.model.ProxyProtocol,
+        pingOf: (T) -> Int
+    ): List<T> {
+        if (items.size <= limit) return items.sortedBy(pingOf)
+        val buckets = items
+            .groupBy(protocolOf)
+            .values
+            .map { group -> group.sortedBy(pingOf) }
+            .sortedBy { pingOf(it.first()) }
+            .map { it.iterator() }
+            .toMutableList()
+        val result = ArrayList<T>(limit)
+        while (result.size < limit && buckets.isNotEmpty()) {
+            val iter = buckets.iterator()
+            while (iter.hasNext() && result.size < limit) {
+                val bucket = iter.next()
+                if (bucket.hasNext()) {
+                    result.add(bucket.next())
+                }
+                if (!bucket.hasNext()) {
+                    iter.remove()
+                }
+            }
+        }
+        return result
     }
 }

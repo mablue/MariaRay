@@ -14,6 +14,7 @@ import android.os.Process as AndroidProcess
 import androidx.core.app.NotificationCompat
 import com.mariaray.app.core.diagnostics.CrashAndLogStore
 import com.mariaray.app.core.engine.FastFilterEngine
+import com.mariaray.app.core.engine.HevTunnelBridge
 import com.mariaray.app.core.parser.UnifiedConfigParser
 import com.mariaray.app.core.stealth.AntiDpiDesyncRelay
 import com.mariaray.app.core.stealth.AutoEvolveManager
@@ -41,7 +42,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import org.amnezia.awg.hevtunnel.TProxyService
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -439,7 +439,7 @@ class MariaVpnService : VpnService() {
         )
 
         try {
-            TProxyService.TProxyStartService(hevCfgFile.absolutePath, pfd.fd)
+            HevTunnelBridge.startService(hevCfgFile.absolutePath, pfd.fd)
             hevTunnelActive = true
         } catch (t: Throwable) {
             CrashAndLogStore.recordEvent("VPN", "hev-socks5-tunnel JNI start error", t)
@@ -544,7 +544,7 @@ class MariaVpnService : VpnService() {
                       log-level: warn
                     """.trimIndent()
                 )
-                TProxyService.TProxyStartService(hevCfgFile.absolutePath, pfd.fd)
+                HevTunnelBridge.startService(hevCfgFile.absolutePath, pfd.fd)
                 hevTunnelActive = true
 
                 val summary = "BRIDGE • ${chosenSkin.badge} -> ${bridge.endpoint}"
@@ -592,14 +592,14 @@ class MariaVpnService : VpnService() {
         telemetryJob?.cancel()
         telemetryJob = scope.launch {
             val uid = AndroidProcess.myUid()
-            val initialStats = if (hevTunnelActive) runCatching { TProxyService.TProxyGetStats() }.getOrNull() else null
+            val initialStats = if (hevTunnelActive) runCatching { HevTunnelBridge.getStats() }.getOrNull() else null
             var lastRx = initialStats?.takeIf { it.size >= 4 }?.get(3) ?: TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
             var lastTx = initialStats?.takeIf { it.size >= 4 }?.get(1) ?: TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
             val history = ArrayDeque<Float>(24)
 
             while (_progress.value.stage == ConnectionStage.CONNECTED) {
                 delay(1000L)
-                val stats = if (hevTunnelActive) runCatching { TProxyService.TProxyGetStats() }.getOrNull() else null
+                val stats = if (hevTunnelActive) runCatching { HevTunnelBridge.getStats() }.getOrNull() else null
                 val rx = stats?.takeIf { it.size >= 4 }?.get(3) ?: TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
                 val tx = stats?.takeIf { it.size >= 4 }?.get(1) ?: TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
                 val dlBps = (rx - lastRx).coerceAtLeast(0L)
@@ -623,7 +623,7 @@ class MariaVpnService : VpnService() {
         telemetryJob?.cancel()
         activeSocksPortForBridge = 0
         if (hevTunnelActive) {
-            runCatching { TProxyService.TProxyStopService() }
+            runCatching { HevTunnelBridge.stopService() }
             hevTunnelActive = false
         }
         runCatching { activeCoreProcess?.destroyForcibly() }

@@ -115,13 +115,15 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+        resources {
+            excludes += "META-INF/hevtunnel_release.kotlin_module"
+        }
     }
 }
 
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-        freeCompilerArgs.add("-Xskip-metadata-version-check")
     }
 }
 
@@ -173,7 +175,8 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
 
     // In-process JNI hev-socks5-tunnel bridging VpnService TUN FD to SOCKS5 without CLOEXEC issues
-    implementation("com.zaneschepke:hevtunnel:1.0.1") {
+    // runtimeOnly isolates its Kotlin 2.2.0 metadata from Kotlin 2.0.20 compile & AGP Lint analysis
+    runtimeOnly("com.zaneschepke:hevtunnel:1.0.1") {
         exclude(group = "androidx.core")
         exclude(group = "org.jetbrains.kotlin")
     }

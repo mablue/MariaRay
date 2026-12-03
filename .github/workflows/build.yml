@@ -172,15 +172,27 @@ jobs:
           AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)
           GRADLE_CI_FLAGS=(
             -PskipLocalCoreDownload=true
-            -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
-            --max-workers=2
+            -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -Dfile.encoding=UTF-8"
+            --max-workers=1
             --no-daemon
-            --build-cache
+            --no-build-cache
             --stacktrace
           )
+          SKIP_LINT_FLAGS=(
+            -x lintVitalAnalyzeRelease
+            -x lintVitalReportRelease
+            -x lintVitalRelease
+          )
+
+          clean_apk_pkg_state() {
+            rm -rf \
+              app/build/outputs/apk/release \
+              app/build/intermediates/incremental/packageRelease \
+              app/build/intermediates/apk/release
+          }
 
           echo "=== 1) Cafe Bazaar Split Release APKs (minified + unique ABI versionCodes) ==="
-          rm -rf app/build/outputs/apk/release
+          clean_apk_pkg_state
           gradle :app:assembleRelease -PsplitApks=true -PtargetStore=bazaar "${GRADLE_CI_FLAGS[@]}"
           shopt -s nullglob
           for f in app/build/outputs/apk/release/app-*-release.apk; do
@@ -192,8 +204,8 @@ jobs:
           done
 
           echo "=== 2) Myket Split Release APKs (minified + unique ABI versionCodes) ==="
-          rm -rf app/build/outputs/apk/release
-          gradle :app:assembleRelease -PsplitApks=true -PtargetStore=myket "${GRADLE_CI_FLAGS[@]}"
+          clean_apk_pkg_state
+          gradle :app:assembleRelease -PsplitApks=true -PtargetStore=myket "${GRADLE_CI_FLAGS[@]}" "${SKIP_LINT_FLAGS[@]}"
           for f in app/build/outputs/apk/release/app-*-release.apk; do
             base=$(basename "$f")
             abi=$(echo "$base" | sed -E 's/^app-(.+)-release\.apk$/\1/')
@@ -202,7 +214,7 @@ jobs:
           done
 
           echo "=== 3) Cafe Bazaar Android App Bundle (.aab) ==="
-          gradle :app:bundleRelease -PtargetStore=bazaar "${GRADLE_CI_FLAGS[@]}"
+          gradle :app:bundleRelease -PtargetStore=bazaar "${GRADLE_CI_FLAGS[@]}" "${SKIP_LINT_FLAGS[@]}"
           AAB_BAZAAR="dist-release/mariaray-${VER}-${SHA}-bazaar.aab"
           cp app/build/outputs/bundle/release/app-release.aab "$AAB_BAZAAR"
 
@@ -230,12 +242,12 @@ jobs:
           cp "${BIN_FILES[0]}" "dist-release/mariaray-${VER}-${SHA}-bazaar.bin"
 
           echo "=== 5) Google Play Android App Bundle (.aab) ==="
-          gradle :app:bundleRelease -PtargetStore=play "${GRADLE_CI_FLAGS[@]}"
+          gradle :app:bundleRelease -PtargetStore=play "${GRADLE_CI_FLAGS[@]}" "${SKIP_LINT_FLAGS[@]}"
           cp app/build/outputs/bundle/release/app-release.aab "dist-release/mariaray-${VER}-${SHA}-play.aab"
 
           echo "=== 6) Universal All-Stores Sideload APK ==="
-          rm -rf app/build/outputs/apk/release
-          gradle :app:assembleRelease -PtargetStore=all "${GRADLE_CI_FLAGS[@]}"
+          clean_apk_pkg_state
+          gradle :app:assembleRelease -PtargetStore=all "${GRADLE_CI_FLAGS[@]}" "${SKIP_LINT_FLAGS[@]}"
           cp app/build/outputs/apk/release/app-release.apk "dist-release/mariaray-${VER}-${SHA}-universal-release.apk"
 
           (cd dist-release && sha256sum *.apk *.aab *.bin > SHA256SUMS.txt)

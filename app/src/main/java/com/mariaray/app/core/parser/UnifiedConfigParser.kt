@@ -8,7 +8,6 @@ import com.mariaray.app.data.model.ProxyProtocol
 import com.mariaray.app.data.model.RoutingMode
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URI
 import java.net.URLDecoder
 import java.security.MessageDigest
 
@@ -68,7 +67,9 @@ object UnifiedConfigParser {
     }
 
     private fun cleanTrailingPunct(uri: String): String {
-        return uri.trim().trimEnd(',', ';', '.', ')', ']', '"', '\'')
+        return uri.trim()
+            .replace("&amp;", "&")
+            .trimEnd(',', ';', '.', ')', ']', '"', '\'')
     }
 
     fun parse(uri: String): ParsedProxy? {
@@ -106,21 +107,21 @@ object UnifiedConfigParser {
     }
 
     private fun parseVlessOrTrojan(link: String, protocol: ProxyProtocol): ParsedProxy? {
-        val u = URI(link)
+        val u = parseUriParts(link) ?: return null
         val user = u.userInfo?.takeIf { it.isNotBlank() } ?: return null
-        val host = u.host ?: return null
-        val port = if (u.port > 0) u.port else 443
+        val host = u.host
+        val port = u.port ?: 443
         val qs = parseQuery(u.rawQuery)
         val transport = qs["type"]?.lowercase()?.ifBlank { "tcp" } ?: "tcp"
         val security = qs["security"]?.lowercase()?.ifBlank {
             if (protocol == ProxyProtocol.TROJAN) "tls" else "none"
         } ?: if (protocol == ProxyProtocol.TROJAN) "tls" else "none"
-        val sni = qs["sni"].orEmpty().ifBlank { host }
+        val sni = decodeUrlPart(qs["sni"]).ifBlank { decodeUrlPart(qs["host"]) }.ifBlank { host }
         val remark = decodeUrlPart(u.rawFragment).ifBlank { "$host:$port" }
         val core = if (transport == "xhttp" || transport == "splithttp") CoreType.XRAY else CoreType.SING_BOX
         return ParsedProxy(
             fingerprint = sha256("${protocol.name}|$host|$port|$user|$transport|$security"),
-            rawUri = link,
+            rawUri = link.replace("&amp;", "&"),
             remark = remark,
             protocol = protocol,
             host = host,
@@ -216,16 +217,16 @@ object UnifiedConfigParser {
 
     private fun parseHysteria2(link: String): ParsedProxy? {
         val normalized = link.replaceFirst(Regex("^hysteria2://", RegexOption.IGNORE_CASE), "hy2://")
-        val u = URI(normalized)
-        val host = u.host ?: return null
-        val port = if (u.port > 0) u.port else 443
+        val u = parseUriParts(normalized) ?: return null
+        val host = u.host
+        val port = u.port ?: 443
         val auth = u.userInfo.orEmpty()
         val qs = parseQuery(u.rawQuery)
-        val sni = qs["sni"].orEmpty().ifBlank { host }
+        val sni = decodeUrlPart(qs["sni"]).ifBlank { host }
         val remark = decodeUrlPart(u.rawFragment).ifBlank { "$host:$port" }
         return ParsedProxy(
             fingerprint = sha256("HY2|$host|$port|$auth|$sni"),
-            rawUri = link,
+            rawUri = link.replace("&amp;", "&"),
             remark = remark,
             protocol = ProxyProtocol.HYSTERIA2,
             host = host,
@@ -238,16 +239,16 @@ object UnifiedConfigParser {
     }
 
     private fun parseTuic(link: String): ParsedProxy? {
-        val u = URI(link)
-        val host = u.host ?: return null
-        val port = if (u.port > 0) u.port else 443
+        val u = parseUriParts(link) ?: return null
+        val host = u.host
+        val port = u.port ?: 443
         val auth = u.userInfo.orEmpty()
         val qs = parseQuery(u.rawQuery)
-        val sni = qs["sni"].orEmpty().ifBlank { host }
+        val sni = decodeUrlPart(qs["sni"]).ifBlank { host }
         val remark = decodeUrlPart(u.rawFragment).ifBlank { "$host:$port" }
         return ParsedProxy(
             fingerprint = sha256("TUIC|$host|$port|$auth|$sni"),
-            rawUri = link,
+            rawUri = link.replace("&amp;", "&"),
             remark = remark,
             protocol = ProxyProtocol.TUIC,
             host = host,
@@ -261,14 +262,14 @@ object UnifiedConfigParser {
 
     private fun parseWireGuard(link: String): ParsedProxy? {
         val normalized = link.replaceFirst(Regex("^wireguard://", RegexOption.IGNORE_CASE), "wg://")
-        val u = URI(normalized)
-        val host = u.host ?: return null
-        val port = if (u.port > 0) u.port else 51820
+        val u = parseUriParts(normalized) ?: return null
+        val host = u.host
+        val port = u.port ?: 51820
         val key = u.userInfo.orEmpty()
         val remark = decodeUrlPart(u.rawFragment).ifBlank { "$host:$port" }
         return ParsedProxy(
             fingerprint = sha256("WG|$host|$port|$key"),
-            rawUri = link,
+            rawUri = link.replace("&amp;", "&"),
             remark = remark,
             protocol = ProxyProtocol.WIREGUARD,
             host = host,
@@ -286,14 +287,14 @@ object UnifiedConfigParser {
         defaultPort: Int,
         core: CoreType
     ): ParsedProxy? {
-        val u = URI(link)
-        val host = u.host ?: return null
-        val port = if (u.port > 0) u.port else defaultPort
+        val u = parseUriParts(link) ?: return null
+        val host = u.host
+        val port = u.port ?: defaultPort
         val user = u.userInfo.orEmpty()
         val remark = decodeUrlPart(u.rawFragment).ifBlank { "$host:$port" }
         return ParsedProxy(
             fingerprint = sha256("${protocol.name}|$host|$port|$user"),
-            rawUri = link,
+            rawUri = link.replace("&amp;", "&"),
             remark = remark,
             protocol = protocol,
             host = host,
@@ -526,11 +527,15 @@ object UnifiedConfigParser {
     }
 
     private fun buildSingBoxVless(parsed: ParsedProxy, defaultFp: String): JSONObject? {
-        val u = URI(parsed.rawUri)
+        val u = parseUriParts(parsed.rawUri) ?: return null
         val uuid = u.userInfo?.substringBefore(':') ?: return null
         val qs = parseQuery(u.rawQuery)
-        val fp = qs["fp"].orEmpty().ifBlank { defaultFp }
-        val flow = qs["flow"].orEmpty()
+        val fp = normalizeFingerprint(qs["fp"], defaultFp)
+        val rawFlow = decodeUrlPart(qs["flow"]).trim()
+        val flow = when {
+            rawFlow.equals("xtls-rprx-vision-udp443", ignoreCase = true) -> "xtls-rprx-vision"
+            else -> rawFlow
+        }
         val obj = JSONObject().apply {
             put("type", "vless")
             put("tag", "proxy")
@@ -545,10 +550,10 @@ object UnifiedConfigParser {
     }
 
     private fun buildSingBoxTrojan(parsed: ParsedProxy, defaultFp: String): JSONObject? {
-        val u = URI(parsed.rawUri)
+        val u = parseUriParts(parsed.rawUri) ?: return null
         val pw = u.userInfo ?: return null
         val qs = parseQuery(u.rawQuery)
-        val fp = qs["fp"].orEmpty().ifBlank { defaultFp }
+        val fp = normalizeFingerprint(qs["fp"], defaultFp)
         return JSONObject().apply {
             put("type", "trojan")
             put("tag", "proxy")
@@ -627,18 +632,18 @@ object UnifiedConfigParser {
 
     private fun buildSingBoxHy2(parsed: ParsedProxy): JSONObject? {
         val normalized = parsed.rawUri.replaceFirst(Regex("^hysteria2://", RegexOption.IGNORE_CASE), "hy2://")
-        val u = URI(normalized)
+        val u = parseUriParts(normalized) ?: return null
         val qs = parseQuery(u.rawQuery)
-        val insecure = qs["insecure"] == "1" || qs["allowInsecure"] == "1"
-        val obfs = qs["obfs"]
-        val obfsPw = qs["obfs-password"]
+        val insecure = isTruthyParam(qs["insecure"]) || isTruthyParam(qs["allowInsecure"])
+        val obfs = decodeUrlPart(qs["obfs"])
+        val obfsPw = decodeUrlPart(qs["obfs-password"])
         return JSONObject().apply {
             put("type", "hysteria2")
             put("tag", "proxy")
             put("server", parsed.host)
             put("server_port", parsed.port)
-            put("password", decodeUrlPart(u.userInfo.orEmpty()))
-            if (!obfs.isNullOrBlank() && !obfsPw.isNullOrBlank()) {
+            put("password", u.userInfo.orEmpty())
+            if (obfs.isNotBlank() && obfsPw.isNotBlank()) {
                 put("obfs", JSONObject().put("type", obfs).put("password", obfsPw))
             }
             put(
@@ -654,12 +659,12 @@ object UnifiedConfigParser {
     }
 
     private fun buildSingBoxTuic(parsed: ParsedProxy): JSONObject? {
-        val u = URI(parsed.rawUri)
+        val u = parseUriParts(parsed.rawUri) ?: return null
         val qs = parseQuery(u.rawQuery)
         val ui = u.userInfo.orEmpty()
         val uuid = ui.substringBefore(':')
         val password = ui.substringAfter(':', "")
-        val insecure = qs["insecure"] == "1" || qs["allow_insecure"] == "1"
+        val insecure = isTruthyParam(qs["insecure"]) || isTruthyParam(qs["allow_insecure"]) || isTruthyParam(qs["allowInsecure"])
         return JSONObject().apply {
             put("type", "tuic")
             put("tag", "proxy")
@@ -682,9 +687,9 @@ object UnifiedConfigParser {
 
     private fun buildSingBoxWireGuard(parsed: ParsedProxy): JSONObject? {
         val normalized = parsed.rawUri.replaceFirst(Regex("^wireguard://", RegexOption.IGNORE_CASE), "wg://")
-        val u = URI(normalized)
+        val u = parseUriParts(normalized) ?: return null
         val qs = parseQuery(u.rawQuery)
-        val privKey = decodeUrlPart(u.userInfo.orEmpty())
+        val privKey = u.userInfo.orEmpty()
         val pubKey = decodeUrlPart(qs["publickey"].orEmpty())
         val address = decodeUrlPart(qs["address"].orEmpty()).split(',').map { it.trim() }.filter { it.isNotEmpty() }
             .ifEmpty { listOf("10.0.0.2/32") }
@@ -706,8 +711,8 @@ object UnifiedConfigParser {
     }
 
     private fun buildSingBoxSsh(parsed: ParsedProxy): JSONObject {
-        val u = URI(parsed.rawUri)
-        val ui = u.userInfo.orEmpty()
+        val u = parseUriParts(parsed.rawUri)
+        val ui = u?.userInfo.orEmpty()
         val user = ui.substringBefore(':')
         val pw = ui.substringAfter(':', "")
         return JSONObject().apply {
@@ -721,8 +726,8 @@ object UnifiedConfigParser {
     }
 
     private fun buildSingBoxSocks(parsed: ParsedProxy): JSONObject {
-        val u = URI(parsed.rawUri)
-        val ui = u.userInfo.orEmpty()
+        val u = parseUriParts(parsed.rawUri)
+        val ui = u?.userInfo.orEmpty()
         return JSONObject().apply {
             put("type", "socks")
             put("tag", "proxy")
@@ -774,21 +779,23 @@ object UnifiedConfigParser {
         fp: String
     ) {
         if (security == "none" || security.isBlank()) return
-        val insecure = qs["allowInsecure"] == "1" || qs["insecure"] == "1"
-        val alpn = qs["alpn"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val insecure = isTruthyParam(qs["allowInsecure"]) || isTruthyParam(qs["insecure"])
+        val alpn = decodeUrlPart(qs["alpn"]).split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val pbk = decodeUrlPart(qs["pbk"]).trim()
+        val sid = decodeUrlPart(qs["sid"]).trim()
         val tls = JSONObject().apply {
             put("enabled", true)
             put("server_name", sni)
             put("insecure", insecure)
             if (alpn.isNotEmpty()) put("alpn", JSONArray(alpn))
             put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
-            if (security == "reality") {
+            if (security == "reality" && pbk.isNotBlank()) {
                 put(
                     "reality",
                     JSONObject().apply {
                         put("enabled", true)
-                        put("public_key", qs["pbk"].orEmpty())
-                        put("short_id", qs["sid"].orEmpty())
+                        put("public_key", pbk)
+                        put("short_id", sid)
                     }
                 )
             }
@@ -884,16 +891,16 @@ object UnifiedConfigParser {
     }
 
     private fun buildXrayTrojan(link: String, defaultFp: String): JSONObject? {
-        val u = URI(link)
+        val u = parseUriParts(link) ?: return null
         val pw = u.userInfo ?: return null
-        val host = u.host ?: return null
-        val port = if (u.port > 0) u.port else 443
+        val host = u.host
+        val port = u.port ?: 443
         val qs = parseQuery(u.rawQuery)
-        val net = qs["type"] ?: "tcp"
-        val sni = qs["sni"] ?: host
-        val fp = qs["fp"].orEmpty().ifBlank { defaultFp }
-        val alpn = qs["alpn"].orEmpty()
-        val insecure = qs["allowInsecure"] == "1" || qs["insecure"] == "1"
+        val net = qs["type"]?.lowercase()?.ifBlank { "tcp" } ?: "tcp"
+        val sni = decodeUrlPart(qs["sni"]).ifBlank { decodeUrlPart(qs["host"]) }.ifBlank { host }
+        val fp = normalizeFingerprint(qs["fp"], defaultFp)
+        val alpn = decodeUrlPart(qs["alpn"])
+        val insecure = isTruthyParam(qs["allowInsecure"]) || isTruthyParam(qs["insecure"])
         val stream = buildXrayStream(net, "tls", qs, host, sni, fp, alpn, insecure)
         return JSONObject().apply {
             put("protocol", "trojan")
@@ -909,18 +916,18 @@ object UnifiedConfigParser {
     }
 
     private fun buildXrayVless(link: String, defaultFp: String): JSONObject? {
-        val u = URI(link)
+        val u = parseUriParts(link) ?: return null
         val uid = u.userInfo?.substringBefore(':') ?: return null
-        val host = u.host ?: return null
-        val port = if (u.port > 0) u.port else 443
+        val host = u.host
+        val port = u.port ?: 443
         val qs = parseQuery(u.rawQuery)
-        val net = qs["type"] ?: "tcp"
-        val sec = qs["security"] ?: "tls"
-        val sni = qs["sni"] ?: host
-        val fp = qs["fp"].orEmpty().ifBlank { defaultFp }
-        val alpn = qs["alpn"].orEmpty()
-        val flow = qs["flow"].orEmpty()
-        val insecure = qs["allowInsecure"] == "1" || qs["insecure"] == "1"
+        val net = qs["type"]?.lowercase()?.ifBlank { "tcp" } ?: "tcp"
+        val sec = qs["security"]?.lowercase()?.ifBlank { "tls" } ?: "tls"
+        val sni = decodeUrlPart(qs["sni"]).ifBlank { decodeUrlPart(qs["host"]) }.ifBlank { host }
+        val fp = normalizeFingerprint(qs["fp"], defaultFp)
+        val alpn = decodeUrlPart(qs["alpn"])
+        val flow = decodeUrlPart(qs["flow"]).trim()
+        val insecure = isTruthyParam(qs["allowInsecure"]) || isTruthyParam(qs["insecure"])
 
         val userObj = JSONObject().put("id", uid).put("encryption", "none")
         if (flow.isNotBlank()) userObj.put("flow", flow)
@@ -943,9 +950,9 @@ object UnifiedConfigParser {
     }
 
     private fun buildXraySocks(parsed: ParsedProxy, link: String): JSONObject {
-        val u = URI(link)
+        val u = parseUriParts(link)
         val server = JSONObject().put("address", parsed.host).put("port", parsed.port)
-        val ui = u.userInfo.orEmpty()
+        val ui = u?.userInfo.orEmpty()
         if (ui.contains(':')) {
             server.put(
                 "users",
@@ -1001,8 +1008,8 @@ object UnifiedConfigParser {
                     JSONObject().apply {
                         put("serverName", sni)
                         put("fingerprint", fp)
-                        qs["pbk"]?.takeIf { it.isNotBlank() }?.let { put("publicKey", it) }
-                        qs["sid"]?.takeIf { it.isNotBlank() }?.let { put("shortId", it) }
+                        decodeUrlPart(qs["pbk"]).trim().takeIf { it.isNotBlank() }?.let { put("publicKey", it) }
+                        decodeUrlPart(qs["sid"]).trim().takeIf { it.isNotBlank() }?.let { put("shortId", it) }
                     }
                 )
             }
@@ -1020,13 +1027,66 @@ object UnifiedConfigParser {
         }
     }
 
+    private data class UriParts(
+        val userInfo: String?,
+        val host: String,
+        val port: Int?,
+        val rawQuery: String?,
+        val rawFragment: String?
+    )
+
+    private fun parseUriParts(link: String): UriParts? {
+        val clean = link.trim().replace("&amp;", "&")
+        val fragIdx = clean.indexOf('#')
+        val rawFragment = if (fragIdx >= 0) clean.substring(fragIdx + 1) else null
+        val withoutFrag = if (fragIdx >= 0) clean.substring(0, fragIdx) else clean
+        val schemeEnd = withoutFrag.indexOf("://")
+        if (schemeEnd <= 0) return null
+        val afterScheme = withoutFrag.substring(schemeEnd + 3)
+        val qIdx = afterScheme.indexOf('?')
+        val rawQuery = if (qIdx >= 0) afterScheme.substring(qIdx + 1) else null
+        val authorityPath = if (qIdx >= 0) afterScheme.substring(0, qIdx) else afterScheme
+        val authority = authorityPath.substringBefore('/')
+        val atIdx = authority.lastIndexOf('@')
+        val userInfo = if (atIdx >= 0) decodeUrlPart(authority.substring(0, atIdx)) else null
+        val hostPort = if (atIdx >= 0) authority.substring(atIdx + 1) else authority
+        val (host, port) = if (hostPort.startsWith("[")) {
+            val closeBracket = hostPort.indexOf(']')
+            if (closeBracket <= 1) return null
+            val h = hostPort.substring(1, closeBracket)
+            val after = hostPort.substring(closeBracket + 1)
+            val p = if (after.startsWith(":")) after.substring(1).toIntOrNull() else null
+            h to p
+        } else {
+            val colon = hostPort.lastIndexOf(':')
+            if (colon > 0) {
+                hostPort.substring(0, colon) to hostPort.substring(colon + 1).toIntOrNull()
+            } else {
+                hostPort to null
+            }
+        }
+        if (host.isBlank()) return null
+        return UriParts(userInfo, host.trim(), port, rawQuery, rawFragment)
+    }
+
+    private fun normalizeFingerprint(raw: String?, fallback: String): String {
+        val dec = decodeUrlPart(raw).trim().lowercase()
+        return if (dec.isBlank() || dec == "none" || dec == "null") fallback else dec
+    }
+
+    private fun isTruthyParam(raw: String?): Boolean {
+        val v = decodeUrlPart(raw).trim().lowercase()
+        return v == "1" || v == "true" || v == "yes"
+    }
+
     private fun parseQuery(rawQuery: String?): Map<String, String> {
         if (rawQuery.isNullOrBlank()) return emptyMap()
-        return rawQuery.split('&')
+        return rawQuery.replace("&amp;", "&")
+            .split('&')
             .mapNotNull { part ->
                 val idx = part.indexOf('=')
                 if (idx <= 0) null
-                else part.substring(0, idx) to part.substring(idx + 1)
+                else part.substring(0, idx).removePrefix("amp;") to part.substring(idx + 1)
             }.toMap()
     }
 
