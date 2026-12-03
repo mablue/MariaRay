@@ -65,6 +65,8 @@ import com.mariaray.app.data.model.DesyncMode
 import com.mariaray.app.data.model.SanctionedService
 import com.mariaray.app.ui.InstalledAppInfo
 import com.mariaray.app.ui.components.serviceIcon
+import com.mariaray.app.ui.i18n.AppLanguage
+import com.mariaray.app.ui.i18n.S
 import com.mariaray.app.ui.theme.JetBrainsMonoFamily
 import com.mariaray.app.ui.theme.MariaColors
 import java.text.SimpleDateFormat
@@ -94,6 +96,7 @@ fun SettingsDiagnosticsScreen(
     onSetPinnedDesyncMode: (DesyncMode?) -> Unit,
     onSetAutoRefresh: (Boolean) -> Unit = {},
     onSetAutoRefreshInterval: (Int) -> Unit = {},
+    onSetLanguage: (AppLanguage) -> Unit = {},
     onRerankNow: () -> Unit = {},
     onMutateNow: () -> Unit,
     onClearMutationScores: () -> Unit,
@@ -110,6 +113,7 @@ fun SettingsDiagnosticsScreen(
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val str = S
     val context = LocalContext.current
     val fingerprints = listOf("chrome", "firefox", "safari", "ios", "edge", "random")
     var showFullLogs by remember { mutableStateOf(false) }
@@ -146,13 +150,36 @@ fun SettingsDiagnosticsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Engine, Split Tunnel & Self-Test",
+                text = str.settingsTitle,
                 style = MaterialTheme.typography.headlineSmall,
                 color = MariaColors.InkPrimary
             )
 
+            // 0. Instant App Language & RTL/LTR Switcher
+            SectionCard(title = str.languageSectionTitle) {
+                Text(
+                    text = str.languageSectionDesc,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MariaColors.InkSecondary
+                )
+                Spacer(Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AppLanguage.entries.forEach { lang ->
+                        FilterChip(
+                            selected = settings.appLanguage == lang,
+                            onClick = { onSetLanguage(lang) },
+                            label = { Text(lang.nativeName, maxLines = 1) },
+                            modifier = Modifier.testTag("language_chip_${lang.code}")
+                        )
+                    }
+                }
+            }
+
             // 1. Dual-Core Status & GitHub Release Checker
-            SectionCard(title = "Dual-Core Engine & Release Checker") {
+            SectionCard(title = str.dualCoreSectionTitle) {
                 Text(
                     text = "sing-box: ${coreCaps.singBoxVersion}",
                     style = MaterialTheme.typography.labelSmall,
@@ -177,7 +204,7 @@ fun SettingsDiagnosticsScreen(
                         Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                     }
-                    Text("Check Latest Upstream Core Releases", color = MariaColors.LuminousCyan)
+                    Text(str.checkUpstreamReleases, color = MariaColors.LuminousCyan)
                 }
 
                 coreReleases.forEach { rel ->
@@ -204,7 +231,7 @@ fun SettingsDiagnosticsScreen(
                                 )
                                 if (rel.publishedAt.isNotBlank()) {
                                     Text(
-                                        text = "Released ${rel.publishedAt}",
+                                        text = String.format(str.releasedFmt, rel.publishedAt),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MariaColors.InkSecondary
                                     )
@@ -221,15 +248,15 @@ fun SettingsDiagnosticsScreen(
             }
 
             // 1.5 PolyMorph & Auto-Evolve Lab (On-the-fly Anti-DPI & Chameleon Skins)
-            SectionCard(title = "PolyMorph & Auto-Evolve Lab ($currentIspKey)") {
+            SectionCard(title = String.format(str.polyMorphSectionFmt, currentIspKey)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("TCP/TLS Anti-DPI Desync Shield", style = MaterialTheme.typography.bodyMedium, color = MariaColors.InkPrimary)
-                        Text("Slices ClientHello SNI & packets on the fly", style = MaterialTheme.typography.labelSmall, color = MariaColors.InkSecondary)
+                        Text(str.antiDpiShieldTitle, style = MaterialTheme.typography.bodyMedium, color = MariaColors.InkPrimary)
+                        Text(str.antiDpiShieldDesc, style = MaterialTheme.typography.labelSmall, color = MariaColors.InkSecondary)
                     }
                     Switch(
                         checked = settings.antiDpiDesyncEnabled,
@@ -244,8 +271,8 @@ fun SettingsDiagnosticsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Auto-Evolve Per-ISP Adaptation", style = MaterialTheme.typography.bodyMedium, color = MariaColors.InkPrimary)
-                        Text("Learns winning wire DNA for cellular/Wi-Fi ISP", style = MaterialTheme.typography.labelSmall, color = MariaColors.InkSecondary)
+                        Text(str.autoEvolveTitle, style = MaterialTheme.typography.bodyMedium, color = MariaColors.InkPrimary)
+                        Text(str.autoEvolveDesc, style = MaterialTheme.typography.labelSmall, color = MariaColors.InkSecondary)
                     }
                     Switch(
                         checked = settings.autoEvolveEnabled,
@@ -260,8 +287,8 @@ fun SettingsDiagnosticsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Signatureless Stealth Discovery", style = MaterialTheme.typography.bodyMedium, color = MariaColors.InkPrimary)
-                        Text("HMAC time-rotating BT & mDNS tags (no MR#)", style = MaterialTheme.typography.labelSmall, color = MariaColors.InkSecondary)
+                        Text(str.stealthDiscoveryTitle, style = MaterialTheme.typography.bodyMedium, color = MariaColors.InkPrimary)
+                        Text(str.stealthDiscoveryDesc, style = MaterialTheme.typography.labelSmall, color = MariaColors.InkSecondary)
                     }
                     Switch(
                         checked = settings.stealthDiscoveryEnabled,
@@ -271,32 +298,32 @@ fun SettingsDiagnosticsScreen(
                 }
 
                 Spacer(Modifier.height(10.dp))
-                Text("Chameleon Wire Skin", style = MaterialTheme.typography.labelMedium, color = MariaColors.LuminousCyan)
+                Text(str.chameleonWireSkin, style = MaterialTheme.typography.labelMedium, color = MariaColors.LuminousCyan)
                 Spacer(Modifier.height(4.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ChameleonSkin.entries.forEach { skin ->
                         FilterChip(
                             selected = settings.preferredSkin == skin,
                             onClick = { onSetPreferredSkin(skin) },
-                            label = { Text(skin.badge) }
+                            label = { Text(str.skinLabel(skin)) }
                         )
                     }
                 }
 
                 Spacer(Modifier.height(8.dp))
-                Text("Desync Strategy", style = MaterialTheme.typography.labelMedium, color = MariaColors.LuminousCyan)
+                Text(str.desyncStrategy, style = MaterialTheme.typography.labelMedium, color = MariaColors.LuminousCyan)
                 Spacer(Modifier.height(4.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = settings.pinnedDesyncMode == null,
                         onClick = { onSetPinnedDesyncMode(null) },
-                        label = { Text("Auto-Bandit") }
+                        label = { Text(str.autoBandit) }
                     )
                     DesyncMode.entries.forEach { mode ->
                         FilterChip(
                             selected = settings.pinnedDesyncMode == mode,
                             onClick = { onSetPinnedDesyncMode(mode) },
-                            label = { Text(mode.shortCode) }
+                            label = { Text(str.desyncLabel(mode)) }
                         )
                     }
                 }
@@ -308,21 +335,21 @@ fun SettingsDiagnosticsScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = MariaColors.ElectricViolet),
                         modifier = Modifier.testTag("mutate_protocol_button")
                     ) {
-                        Text("Mutate Protocol Now", color = MariaColors.InkPrimary)
+                        Text(str.mutateProtocolNow, color = MariaColors.InkPrimary)
                     }
                     if (mutationScores.isNotEmpty()) {
                         OutlinedButton(
                             onClick = onClearMutationScores,
                             modifier = Modifier.testTag("clear_evolve_scores_button")
                         ) {
-                            Text("Reset ISP Scorecard", color = MariaColors.CoralError)
+                            Text(str.resetIspScorecard, color = MariaColors.CoralError)
                         }
                     }
                 }
 
                 if (mutationScores.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
-                    Text("Learned ISP Survival Scorecard", style = MaterialTheme.typography.labelMedium, color = MariaColors.EmeraldSignal)
+                    Text(str.learnedIspScorecard, style = MaterialTheme.typography.labelMedium, color = MariaColors.EmeraldSignal)
                     Spacer(Modifier.height(4.dp))
                     mutationScores.take(5).forEach { row ->
                         Text(
@@ -337,7 +364,7 @@ fun SettingsDiagnosticsScreen(
             }
 
             // 1.8 Lightweight Background Auto-Refresh (Default: OFF)
-            SectionCard(title = "Proxy List Auto-Refresh (Light Mode)") {
+            SectionCard(title = str.autoRefreshSectionTitle) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -345,12 +372,12 @@ fun SettingsDiagnosticsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
-                            text = "Auto-Refresh Cached Proxies",
+                            text = str.autoRefreshTitle,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MariaColors.InkPrimary
                         )
                         Text(
-                            text = "Default: Off. Gently re-pings only initial verified proxies to update ranking without full re-harvest.",
+                            text = str.autoRefreshDesc,
                             style = MaterialTheme.typography.labelSmall,
                             color = MariaColors.InkSecondary
                         )
@@ -365,7 +392,7 @@ fun SettingsDiagnosticsScreen(
                 if (settings.autoRefreshProxies) {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "Re-rank Interval",
+                        text = str.rerankInterval,
                         style = MaterialTheme.typography.labelMedium,
                         color = MariaColors.LuminousCyan
                     )
@@ -392,14 +419,14 @@ fun SettingsDiagnosticsScreen(
                         Spacer(Modifier.width(8.dp))
                     }
                     Text(
-                        text = if (isReranking) "Re-ranking Cached..." else "Re-rank Cached Proxies Now",
+                        text = if (isReranking) str.rerankingCached else str.rerankNow,
                         color = MariaColors.LuminousCyan
                     )
                 }
             }
 
             // 2. Prioritized Sanctioned Services
-            SectionCard(title = "Prioritize Nodes Unlocking These Services") {
+            SectionCard(title = str.prioritizeServicesTitle) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -419,9 +446,9 @@ fun SettingsDiagnosticsScreen(
             }
 
             // 3. uTLS Fingerprint & Filter Speed Tuning
-            SectionCard(title = "uTLS Fingerprint & Filter Concurrency") {
+            SectionCard(title = str.utlsSectionTitle) {
                 Text(
-                    text = "Default uTLS Fingerprint",
+                    text = str.defaultUtlsFp,
                     style = MaterialTheme.typography.labelMedium,
                     color = MariaColors.InkSecondary
                 )
@@ -437,7 +464,7 @@ fun SettingsDiagnosticsScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "TCP/TLS Pre-Flight Parallelism: ${settings.tcpConcurrency}",
+                    text = String.format(str.tcpParallelismFmt, settings.tcpConcurrency),
                     style = MaterialTheme.typography.labelMedium,
                     color = MariaColors.InkPrimary
                 )
@@ -447,7 +474,7 @@ fun SettingsDiagnosticsScreen(
                     valueRange = 16f..128f
                 )
                 Text(
-                    text = "Core HTTP Verification Parallelism: ${settings.probeConcurrency}",
+                    text = String.format(str.httpParallelismFmt, settings.probeConcurrency),
                     style = MaterialTheme.typography.labelMedium,
                     color = MariaColors.InkPrimary
                 )
@@ -459,10 +486,10 @@ fun SettingsDiagnosticsScreen(
             }
 
             // 4. Per-App Split Tunneling (Bypass List)
-            SectionCard(title = "Split Tunneling — Bypass VPN (${settings.bypassApps.size} selected)") {
+            SectionCard(title = String.format(str.splitTunnelTitleFmt, settings.bypassApps.size)) {
                 if (installedApps.isEmpty()) {
                     Text(
-                        text = "No launcher apps detected",
+                        text = str.noLauncherApps,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MariaColors.InkSecondary
                     )
@@ -504,7 +531,7 @@ fun SettingsDiagnosticsScreen(
             }
 
             // 5. Bug & Crash History + Options/Search Self-Test + Device Info
-            SectionCard(title = "Bugs, Crash History, Search Logs & Self-Test") {
+            SectionCard(title = str.diagnosticsSectionTitle) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MariaColors.SurfaceElevated,
@@ -518,13 +545,13 @@ fun SettingsDiagnosticsScreen(
                             color = MariaColors.LuminousCyan
                         )
                         Text(
-                            text = "Crashes: ${diagSummary.crashCount}  •  Search events: ${diagSummary.searchEventCount}  •  Total logs: ${diagSummary.logLineCount}  •  Saved files: ${diagSummary.savedReportCount}",
+                            text = "${str.crashesLabel}: ${diagSummary.crashCount}  •  ${str.searchEventsLabel}: ${diagSummary.searchEventCount}  •  ${str.totalLogsLabel}: ${diagSummary.logLineCount}  •  ${str.savedFilesLabel}: ${diagSummary.savedReportCount}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MariaColors.InkSecondary
                         )
                         if (diagSummary.lastSavedPath.isNotBlank()) {
                             Text(
-                                text = "Last saved: ${diagSummary.lastSavedPath}",
+                                text = String.format(str.lastSavedFmt, diagSummary.lastSavedPath),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MariaColors.EmeraldSignal,
                                 maxLines = 1,
@@ -553,7 +580,7 @@ fun SettingsDiagnosticsScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Live Debug", color = MariaColors.ObsidianBg)
+                        Text(str.liveDebug, color = MariaColors.ObsidianBg)
                     }
 
                     Button(
@@ -569,7 +596,7 @@ fun SettingsDiagnosticsScreen(
                             Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                         }
-                        Text("Run Self-Test")
+                        Text(str.runSelfTest)
                     }
 
                     Button(
@@ -588,7 +615,7 @@ fun SettingsDiagnosticsScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Save All Bugs & Crashes", color = MariaColors.ObsidianBg)
+                        Text(str.saveAllBugsCrashes, color = MariaColors.ObsidianBg)
                     }
 
                     OutlinedButton(
@@ -597,7 +624,7 @@ fun SettingsDiagnosticsScreen(
                     ) {
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Share", color = MariaColors.InkPrimary)
+                        Text(str.share, color = MariaColors.InkPrimary)
                     }
 
                     OutlinedButton(
@@ -606,7 +633,7 @@ fun SettingsDiagnosticsScreen(
                     ) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Copy", color = MariaColors.InkPrimary)
+                        Text(str.copy, color = MariaColors.InkPrimary)
                     }
 
                     OutlinedButton(
@@ -623,7 +650,7 @@ fun SettingsDiagnosticsScreen(
                             modifier = Modifier.size(17.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Clear", color = MariaColors.CoralError)
+                        Text(str.clear, color = MariaColors.CoralError)
                     }
                 }
 
@@ -633,7 +660,7 @@ fun SettingsDiagnosticsScreen(
                     modifier = Modifier.testTag("toggle_full_logs_button")
                 ) {
                     Text(
-                        text = if (showFullLogs) "Hide Full Crash/Search/Device Bundle" else "Inspect Full Crash, Search & Device Info",
+                        text = if (showFullLogs) str.hideFullBundle else str.inspectFullBundle,
                         color = MariaColors.InkSecondary
                     )
                 }

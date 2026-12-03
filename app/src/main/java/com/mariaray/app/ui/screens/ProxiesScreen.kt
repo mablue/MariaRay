@@ -7,9 +7,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,7 +24,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
@@ -38,7 +43,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,12 +59,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mariaray.app.core.engine.ProxySorter
 import com.mariaray.app.data.local.ProxyNodeEntity
+import com.mariaray.app.data.model.ProxySortConfig
+import com.mariaray.app.data.model.ProxySortFactor
+import com.mariaray.app.data.model.ProxySortMode
 import com.mariaray.app.data.model.SanctionedService
 import com.mariaray.app.data.model.ServiceStatus
+import com.mariaray.app.data.model.TwoFactorCombineMethod
 import com.mariaray.app.ui.components.QrCodeDialog
 import com.mariaray.app.ui.components.ServiceReachabilityBadges
 import com.mariaray.app.ui.components.serviceIcon
+import com.mariaray.app.ui.i18n.S
 import com.mariaray.app.ui.theme.JetBrainsMonoFamily
 import com.mariaray.app.ui.theme.MariaColors
 
@@ -68,6 +81,9 @@ fun ProxiesScreen(
     recheckingNodeId: String?,
     coreCaps: com.mariaray.app.core.engine.CoreCapabilities,
     serviceScanState: com.mariaray.app.ui.ServiceScanState,
+    sortConfig: ProxySortConfig = ProxySortConfig(),
+    requiredServices: Set<String> = emptySet(),
+    onUpdateSortConfig: (ProxySortConfig) -> Unit = {},
     onScanServices: () -> Unit,
     onStopScanServices: () -> Unit = {},
     onConnectNode: (ProxyNodeEntity) -> Unit,
@@ -78,27 +94,39 @@ fun ProxiesScreen(
     onClearAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val str = S
     var searchQuery by remember { mutableStateOf("") }
     var selectedService by remember { mutableStateOf<SanctionedService?>(null) }
+    var showSortDialog by remember { mutableStateOf(false) }
     var qrNode by remember { mutableStateOf<ProxyNodeEntity?>(null) }
     var editNode by remember { mutableStateOf<ProxyNodeEntity?>(null) }
 
-    val serviceCounts = remember(proxies) {
+    val serviceMaps = remember(proxies) {
+        proxies.associate { it.fingerprint to it.serviceMap() }
+    }
+
+    val serviceCounts = remember(proxies, serviceMaps) {
         SanctionedService.entries.associateWith { svc ->
-            proxies.count { it.serviceMap()[svc] == ServiceStatus.ACCESSIBLE }
+            proxies.count { serviceMaps[it.fingerprint]?.get(svc) == ServiceStatus.ACCESSIBLE }
         }
     }
 
-    val filtered = remember(proxies, searchQuery, selectedService) {
-        proxies.filter { node ->
+    val filteredAndSorted = remember(proxies, serviceMaps, searchQuery, selectedService, sortConfig, requiredServices) {
+        val matching = proxies.filter { node ->
             val matchQuery = searchQuery.isBlank() ||
                 node.remark.contains(searchQuery, ignoreCase = true) ||
                 node.host.contains(searchQuery, ignoreCase = true) ||
                 node.protocol.contains(searchQuery, ignoreCase = true)
             val matchSvc = selectedService == null ||
-                node.serviceMap()[selectedService] == ServiceStatus.ACCESSIBLE
+                serviceMaps[node.fingerprint]?.get(selectedService) == ServiceStatus.ACCESSIBLE
             matchQuery && matchSvc
         }
+        ProxySorter.sort(
+            nodes = matching,
+            config = sortConfig,
+            serviceMaps = serviceMaps,
+            requiredServices = requiredServices
+        )
     }
 
     Box(
@@ -124,14 +152,14 @@ fun ProxiesScreen(
                         .padding(end = 8.dp)
                 ) {
                     Text(
-                        text = "Proxies (${filtered.size})",
+                        text = "${str.proxiesTitlePrefix} (${filteredAndSorted.size})",
                         style = MaterialTheme.typography.headlineSmall,
                         color = MariaColors.InkPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Icons show verified access (Gemini, IG, WA, TG, AI Studio...)",
+                        text = str.proxiesSubtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MariaColors.InkSecondary,
                         maxLines = 1,
@@ -178,8 +206,8 @@ fun ProxiesScreen(
                                 text = when {
                                     serviceScanState.isScanning && serviceScanState.total > 0 ->
                                         "${serviceScanState.scanned}/${serviceScanState.total}"
-                                    serviceScanState.isScanning -> "Probing..."
-                                    else -> "Scan Apps"
+                                    serviceScanState.isScanning -> str.probing
+                                    else -> str.scanApps
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MariaColors.InkPrimary,
@@ -210,7 +238,7 @@ fun ProxiesScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Native core .so not found for this device ABI (${android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}). Full VLESS/VMess/Trojan/HY2 probing & TUN require a matching ABI build.",
+                        text = String.format(str.noNativeCoreBannerFmt, android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MariaColors.AmberWarn,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
@@ -222,7 +250,7 @@ fun ProxiesScreen(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
                         Text(
-                            text = serviceScanState.statusText.ifBlank { "Scanning cached proxies..." },
+                            text = serviceScanState.statusText.ifBlank { str.scanningCachedProxies },
                             style = MaterialTheme.typography.labelSmall,
                             color = MariaColors.LuminousCyan,
                             maxLines = 1,
@@ -255,17 +283,71 @@ fun ProxiesScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search host, protocol (hy2, vless, tuic), remark...") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("proxy_search_input")
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text(str.searchProxiesHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("proxy_search_input")
+                )
+
+                val isCustomSort = sortConfig.mode != ProxySortMode.SMART || !sortConfig.pinFavorites
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (sortConfig.mode == ProxySortMode.TWO_FACTOR) {
+                        MariaColors.LuminousCyan.copy(alpha = 0.16f)
+                    } else if (isCustomSort) {
+                        MariaColors.ElectricViolet.copy(alpha = 0.2f)
+                    } else {
+                        MariaColors.SurfaceNavy
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (sortConfig.mode == ProxySortMode.TWO_FACTOR) MariaColors.LuminousCyan
+                        else if (isCustomSort) MariaColors.ElectricViolet
+                        else MariaColors.BorderHairline
+                    ),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 52.dp)
+                        .testTag("proxy_sort_button")
+                        .clickable { showSortDialog = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Sort,
+                            contentDescription = "Sort proxies",
+                            tint = if (sortConfig.mode == ProxySortMode.TWO_FACTOR) MariaColors.LuminousCyan
+                            else MariaColors.InkPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = str.formatSortButton(
+                                sortConfig.mode,
+                                sortConfig.primaryFactor,
+                                sortConfig.secondaryFactor,
+                                sortConfig.descending
+                            ),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MariaColors.InkPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
 
             Spacer(Modifier.height(8.dp))
 
@@ -279,7 +361,7 @@ fun ProxiesScreen(
                 FilterChip(
                     selected = selectedService == null,
                     onClick = { selectedService = null },
-                    label = { Text("All (${proxies.size})") },
+                    label = { Text("${str.allLabel} (${proxies.size})") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MariaColors.ElectricViolet.copy(alpha = 0.25f),
                         selectedLabelColor = MariaColors.InkPrimary
@@ -310,7 +392,7 @@ fun ProxiesScreen(
 
             Spacer(Modifier.height(8.dp))
 
-            if (filtered.isEmpty()) {
+            if (filteredAndSorted.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -321,7 +403,7 @@ fun ProxiesScreen(
                     ) {
                         val svcName = selectedService?.displayName
                         Text(
-                            text = if (svcName != null) "0 verified proxies for $svcName yet" else "No matching proxies yet",
+                            text = if (svcName != null) String.format(str.noVerifiedForServiceFmt, svcName) else str.noMatchingProxiesYet,
                             style = MaterialTheme.typography.titleMedium,
                             color = MariaColors.InkPrimary
                         )
@@ -329,12 +411,16 @@ fun ProxiesScreen(
                         Text(
                             text = when {
                                 svcName != null && !coreCaps.hasAnyCore ->
-                                    "This local debug APK doesn't bundle libsingbox.so/libxray.so, so only direct SOCKS/HTTP nodes can be tested for $svcName here. Tap Scan Apps or use the GitHub Release APK."
+                                    String.format(
+                                        str.noNativeCoreServiceFmt,
+                                        android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown",
+                                        svcName
+                                    )
                                 svcName != null && serviceScanState.isScanning ->
-                                    "Scanning cached proxies for $svcName now..."
+                                    String.format(str.scanningForServiceFmt, svcName)
                                 svcName != null ->
-                                    "Tap Scan Apps to check cached proxies for $svcName."
-                                else -> "Tap Connect on Home to auto-discover & verify proxies."
+                                    String.format(str.tapScanForServiceFmt, svcName)
+                                else -> str.tapConnectHomeHint
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MariaColors.InkSecondary
@@ -346,12 +432,12 @@ fun ProxiesScreen(
                                     onClick = if (serviceScanState.isScanning) onStopScanServices else onScanServices
                                 ) {
                                     Text(
-                                        text = if (serviceScanState.isScanning) "Stop Scan" else "Scan Apps Now",
+                                        text = if (serviceScanState.isScanning) str.stopScan else str.scanAppsNow,
                                         color = MariaColors.LuminousCyan
                                     )
                                 }
                                 TextButton(onClick = { selectedService = null }) {
-                                    Text("Show All (${proxies.size})", color = MariaColors.InkSecondary)
+                                    Text("${str.showAll} (${proxies.size})", color = MariaColors.InkSecondary)
                                 }
                             }
                         }
@@ -362,10 +448,11 @@ fun ProxiesScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
-                    items(filtered, key = { it.fingerprint }) { node ->
+                    items(filteredAndSorted, key = { it.fingerprint }) { node ->
                         val isActive = node.fingerprint == activeNodeId
                         ProxyNodeCard(
                             node = node,
+                            serviceMap = serviceMaps[node.fingerprint].orEmpty(),
                             isActive = isActive,
                             isRechecking = recheckingNodeId == node.fingerprint,
                             onConnect = { onConnectNode(node) },
@@ -398,7 +485,7 @@ fun ProxiesScreen(
         AlertDialog(
             onDismissRequest = { editNode = null },
             containerColor = MariaColors.SurfaceNavy,
-            title = { Text("Inspect & Edit Config", color = MariaColors.InkPrimary) },
+            title = { Text(str.inspectEditConfig, color = MariaColors.InkPrimary) },
             text = {
                 OutlinedTextField(
                     value = draft,
@@ -414,21 +501,257 @@ fun ProxiesScreen(
                     onEditConfig(n, draft)
                     editNode = null
                 }) {
-                    Text("Save", color = MariaColors.LuminousCyan)
+                    Text(str.save, color = MariaColors.LuminousCyan)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { editNode = null }) {
-                    Text("Cancel", color = MariaColors.InkSecondary)
+                    Text(str.cancel, color = MariaColors.InkSecondary)
                 }
             }
         )
     }
+    if (showSortDialog) {
+        ProxySortDialog(
+            initialConfig = sortConfig,
+            onApply = { updated ->
+                onUpdateSortConfig(updated)
+                showSortDialog = false
+            },
+            onDismiss = { showSortDialog = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProxySortDialog(
+    initialConfig: ProxySortConfig,
+    onApply: (ProxySortConfig) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val str = S
+    var draft by remember(initialConfig) { mutableStateOf(initialConfig) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MariaColors.SurfaceNavy,
+        title = {
+            Text(
+                text = str.sortDialogTitle,
+                color = MariaColors.InkPrimary,
+                style = MaterialTheme.typography.titleMedium
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = str.sortTypeLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MariaColors.LuminousCyan
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ProxySortMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = draft.mode == mode,
+                            onClick = { draft = draft.copy(mode = mode) },
+                            label = { Text(str.sortModeLabel(mode), maxLines = 1) },
+                            modifier = Modifier.testTag("sort_mode_${mode.name.lowercase()}"),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MariaColors.ElectricViolet.copy(alpha = 0.3f),
+                                selectedLabelColor = MariaColors.InkPrimary
+                            )
+                        )
+                    }
+                }
+
+                Text(
+                    text = str.quickTwoFactorPresets,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MariaColors.LuminousCyan
+                )
+                val presets = listOf(
+                    str.presetPingSpeed to (ProxySortFactor.PING to ProxySortFactor.SPEED),
+                    str.presetAppsSpeed to (ProxySortFactor.UNLOCKED_APPS to ProxySortFactor.SPEED),
+                    str.presetPingApps to (ProxySortFactor.PING to ProxySortFactor.UNLOCKED_APPS),
+                    str.presetSpeedRecent to (ProxySortFactor.SPEED to ProxySortFactor.RECENT)
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    presets.forEach { (title, pair) ->
+                        val isPresetActive = draft.mode == ProxySortMode.TWO_FACTOR &&
+                            draft.primaryFactor == pair.first &&
+                            draft.secondaryFactor == pair.second
+                        FilterChip(
+                            selected = isPresetActive,
+                            onClick = {
+                                draft = draft.copy(
+                                    mode = ProxySortMode.TWO_FACTOR,
+                                    primaryFactor = pair.first,
+                                    secondaryFactor = pair.second,
+                                    descending = false
+                                )
+                            },
+                            label = { Text(title, maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MariaColors.LuminousCyan.copy(alpha = 0.24f),
+                                selectedLabelColor = MariaColors.InkPrimary
+                            )
+                        )
+                    }
+                }
+
+                if (draft.mode == ProxySortMode.TWO_FACTOR) {
+                    Text(
+                        text = str.factor1Primary,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MariaColors.EmeraldSignal
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ProxySortFactor.entries.forEach { factor ->
+                            FilterChip(
+                                selected = draft.primaryFactor == factor,
+                                onClick = {
+                                    draft = if (draft.secondaryFactor == factor) {
+                                        draft.copy(primaryFactor = factor, secondaryFactor = draft.primaryFactor)
+                                    } else {
+                                        draft.copy(primaryFactor = factor)
+                                    }
+                                },
+                                label = { Text(str.sortFactorShort(factor), maxLines = 1) },
+                                modifier = Modifier.testTag("sort_f1_${factor.name.lowercase()}"),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MariaColors.EmeraldSignal.copy(alpha = 0.25f),
+                                    selectedLabelColor = MariaColors.InkPrimary
+                                )
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = str.factor2Secondary,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MariaColors.LuminousCyan
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ProxySortFactor.entries.forEach { factor ->
+                            FilterChip(
+                                selected = draft.secondaryFactor == factor,
+                                onClick = {
+                                    draft = if (draft.primaryFactor == factor) {
+                                        draft.copy(secondaryFactor = factor, primaryFactor = draft.secondaryFactor)
+                                    } else {
+                                        draft.copy(secondaryFactor = factor)
+                                    }
+                                },
+                                label = { Text(str.sortFactorShort(factor), maxLines = 1) },
+                                modifier = Modifier.testTag("sort_f2_${factor.name.lowercase()}"),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MariaColors.LuminousCyan.copy(alpha = 0.25f),
+                                    selectedLabelColor = MariaColors.InkPrimary
+                                )
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = str.combineFormulaLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MariaColors.InkSecondary
+                    )
+                    TwoFactorCombineMethod.entries.forEach { method ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { draft = draft.copy(combineMethod = method) }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = draft.combineMethod == method,
+                                onClick = { draft = draft.copy(combineMethod = method) }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(str.combineLabel(method), style = MaterialTheme.typography.labelMedium, color = MariaColors.InkPrimary)
+                                Text(str.combineDesc(method), style = MaterialTheme.typography.labelSmall, color = MariaColors.InkMuted)
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = str.pinFavoritesFirst,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MariaColors.InkPrimary
+                    )
+                    Switch(
+                        checked = draft.pinFavorites,
+                        onCheckedChange = { draft = draft.copy(pinFavorites = it) },
+                        modifier = Modifier.testTag("sort_pin_favorites")
+                    )
+                }
+
+                if (draft.mode != ProxySortMode.SMART) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = str.reverseOrder,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MariaColors.InkPrimary
+                        )
+                        Switch(
+                            checked = draft.descending,
+                            onCheckedChange = { draft = draft.copy(descending = it) },
+                            modifier = Modifier.testTag("sort_reverse_order")
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onApply(draft) },
+                modifier = Modifier.testTag("sort_apply_button")
+            ) {
+                Text(str.applySort, color = MariaColors.LuminousCyan)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(str.cancel, color = MariaColors.InkSecondary)
+            }
+        }
+    )
 }
 
 @Composable
 private fun ProxyNodeCard(
     node: ProxyNodeEntity,
+    serviceMap: Map<SanctionedService, ServiceStatus>,
     isActive: Boolean,
     isRechecking: Boolean,
     onConnect: () -> Unit,
@@ -510,7 +833,7 @@ private fun ProxyNodeCard(
 
             Spacer(Modifier.height(10.dp))
             ServiceReachabilityBadges(
-                serviceMap = node.serviceMap(),
+                serviceMap = serviceMap,
                 showUnknownPlaceholder = true
             )
 
@@ -578,7 +901,7 @@ private fun ProxyNodeCard(
                         )
                         Spacer(Modifier.width(3.dp))
                         Text(
-                            text = if (isActive) "Active" else "Use",
+                            text = if (isActive) S.active else S.use,
                             style = MaterialTheme.typography.labelMedium,
                             color = MariaColors.InkPrimary
                         )

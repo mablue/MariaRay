@@ -50,6 +50,8 @@ import com.mariaray.app.data.local.MeshPeerEntity
 import com.mariaray.app.data.local.MutationScoreEntity
 import com.mariaray.app.data.model.ChameleonSkin
 import com.mariaray.app.data.model.DesyncMode
+import com.mariaray.app.data.model.ProxySortConfig
+import com.mariaray.app.ui.i18n.AppLanguage
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -340,6 +342,14 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setAutoRefreshIntervalMinutes(minutes: Int) {
         viewModelScope.launch { prefs.setAutoRefreshIntervalMinutes(minutes) }
+    }
+
+    fun setProxySortConfig(config: ProxySortConfig) {
+        viewModelScope.launch { prefs.setProxySortConfig(config) }
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        viewModelScope.launch { prefs.setAppLanguage(language) }
     }
 
     fun rerankCachedProxiesNow() {

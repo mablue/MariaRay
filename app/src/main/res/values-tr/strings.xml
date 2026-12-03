@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">MariaRay</string>
+    <string name="nav_home">Ana Sayfa</string>
+    <string name="nav_proxies">Vekiller</string>
+    <string name="nav_discover">Keşfet</string>
+    <string name="nav_settings">Ayarlar</string>
+    <string name="tap_to_connect">Otomatik Bağlanmak için Dokunun</string>
+    <string name="tap_to_stop">Bağlantıyı Kesmek için Dokunun</string>
+    <string name="scanning_network">Taranıyor ve Doğrulanıyor</string>
+    <string name="connected_label">Güvenli Tünel Aktif</string>
+    <string name="hint_input">Abonelik URL / base64 / yapılandırmalar (vless://, hy2://, ...)</string>
+    <string name="hint_search">Arama sorgusu (boş = çoklu kaynak otomatik)</string>
+</resources>

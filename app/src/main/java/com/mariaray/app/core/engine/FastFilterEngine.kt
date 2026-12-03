@@ -276,7 +276,7 @@ class FastFilterEngine(private val context: Context) {
         )
         stats = stats.copy(speedPassed = ranked.size)
 
-        // Stage 4: Sanctioned Service Matrix (Gemini, AI Studio, Android SDK, etc.)
+        // Stage 4: Sanctioned Service Matrix (Gemini, Colab, Kaggle, Android SDK, etc.)
         val finalists = ranked.take(settings.maxServiceCheckCount)
         val finalEntities = mutableListOf<ProxyNodeEntity>()
 
@@ -286,7 +286,7 @@ class FastFilterEngine(private val context: Context) {
                     stage = ConnectionStage.STAGE_SERVICES,
                     current = 0,
                     total = finalists.size,
-                    message = "Checking Gemini, AI Studio, Android SDK & services...",
+                    message = "Checking Gemini, Colab, Kaggle & services...",
                     stageStats = stats
                 )
             )

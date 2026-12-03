@@ -38,6 +38,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,7 +49,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,6 +62,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.mariaray.app.ui.MariaViewModel
+import com.mariaray.app.ui.i18n.LocalStrings
+import com.mariaray.app.ui.i18n.S
+import com.mariaray.app.ui.i18n.stringsFor
 import com.mariaray.app.ui.screens.DiscoverSubScreen
 import com.mariaray.app.ui.screens.HomeScreen
 import com.mariaray.app.ui.screens.MeshScreen
@@ -191,13 +197,9 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
         }
     }
 
-    val tabs = listOf(
-        NavTab(HomeRoute, "Home", Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
-        NavTab(ProxiesRoute, "Proxies", Icons.Rounded.Public, Icons.Outlined.Public, "nav_proxies"),
-        NavTab(MeshRoute, "Mesh", Icons.Rounded.Hub, Icons.Outlined.Hub, "nav_mesh"),
-        NavTab(DiscoverRoute, "Discover", Icons.Rounded.Explore, Icons.Outlined.Explore, "nav_discover"),
-        NavTab(SettingsRoute, "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
-    )
+    val resolvedLanguage = settings.appLanguage.resolve()
+    val appStrings = remember(resolvedLanguage) { stringsFor(resolvedLanguage) }
+    val layoutDirection = if (resolvedLanguage.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     fun navigateTab(route: Any) {
         navController.navigate(route) {
@@ -207,10 +209,23 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 600.dp
+    CompositionLocalProvider(
+        LocalStrings provides appStrings,
+        LocalLayoutDirection provides layoutDirection
+    ) {
+        val str = S
+        val tabs = listOf(
+            NavTab(HomeRoute, str.navHome, Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
+            NavTab(ProxiesRoute, str.navProxies, Icons.Rounded.Public, Icons.Outlined.Public, "nav_proxies"),
+            NavTab(MeshRoute, str.navMesh, Icons.Rounded.Hub, Icons.Outlined.Hub, "nav_mesh"),
+            NavTab(DiscoverRoute, str.navDiscover, Icons.Rounded.Explore, Icons.Outlined.Explore, "nav_discover"),
+            NavTab(SettingsRoute, str.navSettings, Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
+        )
 
-        Scaffold(
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useNavRail = maxWidth >= 600.dp
+
+            Scaffold(
             containerColor = MariaColors.ObsidianBg,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
@@ -295,6 +310,8 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
                             totalProxyCount = proxies.size,
                             sourceCount = sources.count { it.enabled },
                             coreCaps = coreCaps,
+                            currentLanguage = settings.appLanguage,
+                            onSetLanguage = vm::setAppLanguage,
                             onMainActionClick = {
                                 if (vm.isWorkingOrConnected()) vm.disconnect()
                                 else triggerConnect(null)
@@ -313,6 +330,9 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
                             recheckingNodeId = recheckingNodeId,
                             coreCaps = coreCaps,
                             serviceScanState = serviceScanState,
+                            sortConfig = settings.proxySortConfig,
+                            requiredServices = settings.requiredServices,
+                            onUpdateSortConfig = vm::setProxySortConfig,
                             onScanServices = { vm.startBackgroundServiceScan(silentIfEmpty = false) },
                             onStopScanServices = vm::stopServiceScan,
                             onConnectNode = { triggerConnect(it.fingerprint) },
@@ -393,6 +413,7 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
                             onSetPinnedDesyncMode = vm::setPinnedDesyncMode,
                             onSetAutoRefresh = vm::setAutoRefreshProxies,
                             onSetAutoRefreshInterval = vm::setAutoRefreshIntervalMinutes,
+                            onSetLanguage = vm::setAppLanguage,
                             onRerankNow = vm::rerankCachedProxiesNow,
                             onMutateNow = vm::mutateNow,
                             onClearMutationScores = vm::clearMutationScores,
@@ -426,6 +447,7 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
                 onClear = vm::clearAllDiagnostics,
                 onDismiss = { showLiveDebug = false }
             )
+        }
         }
     }
 }

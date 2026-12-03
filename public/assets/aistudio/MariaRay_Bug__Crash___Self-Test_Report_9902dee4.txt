@@ -1,0 +1,222 @@
+════════════════════════════════════════
+MariaRay Full Bug, Crash & Self-Test Report
+Generated: 2026-12-03 16:20:31.733
+════════════════════════════════════════
+
+── Device & Environment Info ──
+App: com.mariaray.app v2.1.18 (code 181)
+Device: Xiaomi Xiaomi 2201123G (cupid)
+Android: 15 (API 35), Patch: 2026-05-01
+ABIs: arm64-v8a, armeabi-v7a, armeabi
+Memory: 1860MB free / 7181MB total | Disk free: 9783MB
+Network: Cellular | VPN Prepared: true | Notifications: true
+Native Libs (/data/app/~~CRssfh9aBrI0quYLHF6Njg==/com.mariaray.app-tIwj8CN1QgFCmQd6H4ay1g==/lib/arm64): libsingbox.so (81272KB), libdatastore_shared_counter.so (6KB), libxray.so (32192KB), libandroidx.graphics.path.so (9KB), libhev-socks5-tunnel.so (307KB)
+
+── Latest Options & Functionality Self-Test ──
+════════ MariaRay Self-Test Report ════════
+Time: 2026-12-03 16:15:27
+───────────────────────────────────────────
+[OK]   Device & Environment Info (3ms)
+       ── Device & Environment Info ──
+       App: com.mariaray.app v2.1.18 (code 181)
+       Device: Xiaomi Xiaomi 2201123G (cupid)
+       Android: 15 (API 35), Patch: 2026-05-01
+       ABIs: arm64-v8a, armeabi-v7a, armeabi
+       Memory: 2067MB free / 7181MB total | Disk free: 9794MB
+       Network: Cellular | VPN Prepared: true | Notifications: true
+       Native Libs (/data/app/~~CRssfh9aBrI0quYLHF6Njg==/com.mariaray.app-tIwj8CN1QgFCmQd6H4ay1g==/lib/arm64): libsingbox.so (81272KB), libdatastore_shared_counter.so (6KB), libxray.so (32192KB), libandroidx.graphics.path.so (9KB), libhev-socks5-tunnel.so (307KB)
+[OK]   Options & DataStore Self-Test (2ms)
+       routing=SMART_BYPASS, uTLS=chrome, tcpConc=64, probeConc=16, reqServices=1, bypassApps=0, github=signed-out
+[OK]   Room DB & Sources Self-Test (4ms)
+       cachedNodes=44, verified=44, enabledSources=2
+[OK]   DualCore Capabilities (341ms)
+       sing-box=sing-box version 1.14.7 | xray=Xray 26.11.9 (Xray, Penetrates Everything.) 676e
+[OK]   All Protocols Parser (SS/VMess/VLESS/Trojan) (2ms)
+       ss=true, vmess=true, vless+reality=true, trojan=true
+[OK]   Modern Protocols Parser (HY2/TUIC/WG/SSH/SOCKS) (1ms)
+       hy2=true, tuic=true, wg=true, ssh=true, socks=true
+[OK]   VLESS+Reality+uTLS JSON Validation (0ms)
+       sec=reality, pbk=abc123, fp=chrome
+[OK]   DNS & TCP Multi-Endpoint Pre-Flight (3487ms)
+       DNS(1.1.1.1->1.1.1.1, cf->2606:4700::6810:84e5, gh->140.82.121.5) | TCP:443[1.1.1.1=90ms, www.gstatic.com=140ms, api.github.com=82ms, cp.cloudflare.com=86ms]
+[OK]   Anti-DPI Direct HTTP Probes (12358ms)
+       [OK] 204  http://cp.cloudflare.com/generate_204
+       [--] 0  http://www.gstatic.com/generate_204
+       [--] 0  http://connectivitycheck.gstatic.com/generate_204
+       [OK] 200  http://detectportal.firefox.com/success.txt
+       [--] 0  http://1.1.1.1/cdn-cgi/trace
+       [OK] 200  http://www.msftconnecttest.com/connecttest.txt
+[OK]   Search Process Self-Test (Multi-Source) (3327ms)
+       total=26, breakdown={tg=1, gh=15, ddg=10}
+[OK]   Curated Feed Fetch & Parse (1538ms)
+       body=732927B, extractedUris=2743
+[FAIL] Sanctioned & Social Services Baseline (18099ms)
+       EXC B0: Timed out waiting for 15000 ms
+[OK]   P2P Nostr Mesh Crypto & BT Beacon (13ms)
+       ecdsa=2fb0db58, aesGcm=OK, beacon=Audio-f3ab972918cfd2a156->192.168.43.1:4848
+[OK]   Upstream Core Release Checker (1277ms)
+       sing-box:v1.14.7 | Xray-core:v26.11.9
+[OK]   VPN, JNI TUN Bridge & Native Core Exec (387ms)
+       singBox=sing-box version 1.14.7, xray=Xray 26.11.9 (Xray, Penetrates Everything.) 676e, hevTunnelJni=true, vpnPrepared=true
+[FAIL] PolyMorph Protocol Engine (5 Chameleon Skins) (7ms)
+       EXC IllegalArgumentException: Skin mismatch: expected=DNS_COVERT actual=PURE_NOISE
+[FAIL] Anti-DPI Desync Shield & Auto-Evolve (3010ms)
+       EXC TimeoutException: null
+───────────────────────────────────────────
+Passed: 14/17
+
+── Recorded Crash Reports ──
+=== CRASH @ 2026-12-03 13:13:50.071 ===
+Thread: pool-160-thread-1
+App: 2.1.18 (181)
+Device: Xiaomi 2201123G / Android 15 (API 35)
+java.util.concurrent.RejectedExecutionException: Task K2.i@6b07aed rejected from java.util.concurrent.ThreadPoolExecutor@f711eca[Shutting down, pool size = 1, active threads = 1, queued tasks = 0, completed tasks = 0]
+	at java.util.concurrent.ThreadPoolExecutor$AbortPolicy.rejectedExecution(ThreadPoolExecutor.java:2050)
+	at java.util.concurrent.ThreadPoolExecutor.reject(ThreadPoolExecutor.java:797)
+	at java.util.concurrent.ThreadPoolExecutor.execute(ThreadPoolExecutor.java:1338)
+	at K2.i.run(SourceFile:1131)
+	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+	at java.lang.Thread.run(Thread.java:1571)
+
+── Search Process & Bug/Runtime Logs (Last 250) ──
+[2026-12-03 13:08:56.980] [APP] Application started (2.1.18)
+[2026-12-03 13:09:03.439] [MESH_RELAY] Embedded Nostr relay listening on 0.0.0.0:4848
+[2026-12-03 13:09:04.549] [MESH_MDNS] Registered mDNS (null): Device-b89a1f:4848
+[2026-12-03 13:09:07.311] [SEARCH/Feed] q='https://t.me/s/v2ray_configs_pool' status=ERR count=0 (105ms) — Failed to connect to t.me/149.154.167.99:443
+[2026-12-03 13:09:07.313] [SEARCH/Feed] q='https://t.me/s/PrivateVPNs' status=ERR count=0 (111ms) — Failed to connect to t.me/149.154.167.99:443
+[2026-12-03 13:09:09.615] [HARVEST] Completed auto-harvest: 1343 unique configs from 6 sources
+[2026-12-03 13:12:49.080] [SELFTEST_FAIL] DNS & TCP Multi-Endpoint Pre-Flight | B0: Timed out waiting for 15000 ms
+x3.B0: Timed out waiting for 15000 ms
+	at x3.C0.run(SourceFile:28)
+	at x3.T.run(SourceFile:2)
+	at x3.W.m0(SourceFile:140)
+	at x3.F.run(SourceFile:56)
+	at java.lang.Thread.run(Thread.java:1571)
+
+[2026-12-03 13:13:15.152] [SELFTEST_FAIL] Anti-DPI Direct HTTP Probes | B0: Timed out waiting for 15000 ms
+x3.B0: Timed out waiting for 15000 ms
+	at x3.C0.run(SourceFile:28)
+	at x3.T.run(SourceFile:2)
+	at x3.W.m0(SourceFile:140)
+	at x3.F.run(SourceFile:56)
+	at java.lang.Thread.run(Thread.java:1571)
+
+[2026-12-03 13:13:21.164] [SEARCH/GitHub] q='v2ray' status=ERR count=0 (6010ms) — Unable to resolve host "api.github.com": No address associated with hostname
+[2026-12-03 13:13:21.167] [SEARCH/DDG] q='v2ray vmess vless' status=ERR count=0 (6013ms) — Unable to resolve host "html.duckduckgo.com": No address associated with hostname
+[2026-12-03 13:13:21.167] [SEARCH/ALL] q='v2ray' status=COMPLETE count=0 (0ms) — gh=0, ddg=0
+[2026-12-03 13:13:21.168] [SEARCH/AdvancedSearch] q='v2ray' status=OK count=1 (6015ms)
+[2026-12-03 13:13:41.197] [SELFTEST_FAIL] Curated Feed Fetch & Parse | SocketTimeoutException: failed to connect to raw.githubusercontent.com/185.199.111.133 (port 443) from /192.168.1.107 (port 37098) after 5000ms
+java.net.SocketTimeoutException: failed to connect to raw.githubusercontent.com/185.199.111.133 (port 443) from /192.168.1.107 (port 37098) after 5000ms
+	at libcore.io.IoBridge.connectErrno(IoBridge.java:234)
+	at libcore.io.IoBridge.connect(IoBridge.java:178)
+	at java.net.PlainSocketImpl.socketConnect(PlainSocketImpl.java:142)
+	at java.net.AbstractPlainSocketImpl.doConnect(AbstractPlainSocketImpl.java:390)
+	at java.net.AbstractPlainSocketImpl.connectToAddress(AbstractPlainSocketImpl.java:230)
+	at java.net.AbstractPlainSocketImpl.connect(AbstractPlainSocketImpl.java:212)
+	at java.net.SocksSocketImpl.connect(SocksSocketImpl.java:436)
+[2026-12-03 13:13:50.064] [SELFTEST_FAIL] PolyMorph Protocol Engine (5 Chameleon Skins) | IllegalArgumentException: Skin mismatch: expected=DNS_COVERT actual=PURE_NOISE
+java.lang.IllegalArgumentException: Skin mismatch: expected=DNS_COVERT actual=PURE_NOISE
+	at K2.f.r(SourceFile:1043)
+	at K2.f.n(SourceFile:73)
+	at K2.m.r(SourceFile:28)
+	at K2.m.k(SourceFile:12)
+	at a.a.K(SourceFile:4)
+	at x3.E.E(SourceFile:73)
+	at K2.n.r(SourceFile:36)
+[2026-12-03 13:13:54.432] [APP] Application started (2.1.18)
+[2026-12-03 13:13:58.689] [MESH_RELAY] Embedded Nostr relay listening on 0.0.0.0:4848
+[2026-12-03 13:13:59.526] [MESH_MDNS] Registered mDNS (null): Device-b89a1f:4848
+[2026-12-03 13:14:44.301] [SEARCH/Feed] q='https://t.me/s/PrivateVPNs' status=ERR count=0 (60ms) — Failed to connect to t.me/149.154.167.99:443
+[2026-12-03 13:14:46.061] [SEARCH/GitHub] q='shadowsocks subscription' status=OK count=15 (1734ms)
+[2026-12-03 13:14:46.153] [SEARCH/DDG] q='"vmess://" "vless://" site:github.com' status=OK count=0 (1835ms)
+[2026-12-03 13:14:46.186] [SEARCH/DDG] q='site:github.com vmess vless subscription' status=OK count=10 (1861ms)
+[2026-12-03 13:14:46.474] [SEARCH/DDG] q='site:raw.githubusercontent.com vmess vless trojan' status=OK count=10 (2151ms)
+[2026-12-03 13:14:46.921] [SEARCH/GitHub] q='xray configs' status=OK count=15 (1459ms)
+[2026-12-03 13:14:47.030] [SEARCH/GitHub] q='v2ray subscription' status=OK count=15 (2562ms)
+[2026-12-03 13:14:48.703] [SEARCH/GitHub] q='free v2ray configs' status=OK count=15 (2717ms)
+[2026-12-03 13:14:48.824] [SEARCH/GitHub] q='vmess vless trojan subscription' status=OK count=15 (4368ms)
+[2026-12-03 13:14:48.826] [SEARCH/ALL] q='(defaults)' status=COMPLETE count=73 (0ms) — gh=75, ddg=20
+[2026-12-03 13:15:02.065] [HARVEST] Completed auto-harvest: 0 unique configs from 1 sources
+[2026-12-03 13:15:05.998] [SEARCH/Feed] q='https://t.me/s/PrivateVPNs' status=ERR count=0 (106ms) — Failed to connect to t.me/149.154.167.99:443
+[2026-12-03 13:15:06.742] [SEARCH/GitHub] q='vmess vless trojan subscription' status=OK count=15 (720ms)
+[2026-12-03 13:15:06.862] [SEARCH/GitHub] q='shadowsocks subscription' status=OK count=15 (582ms)
+[2026-12-03 13:15:06.866] [SEARCH/GitHub] q='v2ray subscription' status=OK count=15 (851ms)
+[2026-12-03 13:15:07.135] [SEARCH/GitHub] q='free v2ray configs' status=OK count=15 (730ms)
+[2026-12-03 13:15:07.340] [SEARCH/GitHub] q='xray configs' status=OK count=15 (701ms)
+[2026-12-03 13:15:07.510] [SEARCH/DDG] q='site:github.com vmess vless subscription' status=OK count=0 (1202ms)
+[2026-12-03 13:15:08.062] [SEARCH/DDG] q='"vmess://" "vless://" site:github.com' status=OK count=0 (1492ms)
+[2026-12-03 13:15:08.063] [SEARCH/DDG] q='site:raw.githubusercontent.com vmess vless trojan' status=OK count=0 (2043ms)
+[2026-12-03 13:15:08.064] [SEARCH/ALL] q='(defaults)' status=COMPLETE count=56 (0ms) — gh=75, ddg=0
+[2026-12-03 13:15:14.388] [HARVEST] Completed auto-harvest: 765 unique configs from 1 sources
+[2026-12-03 13:15:32.726] [ANTI_DPI] Upstream RST detected on 107.172.18.132:52080 (TLS_SNI_SPLIT)
+[2026-12-03 13:15:35.166] [ANTI_DPI] Upstream RST detected on 172.245.106.236:52080 (TLS_SNI_SPLIT)
+[2026-12-03 13:15:40.710] [ANTI_DPI] Upstream RST detected on 23.94.83.37:52080 (TLS_SNI_SPLIT)
+[2026-12-03 13:15:41.430] [ANTI_DPI] Upstream RST detected on 217.142.138.61:80 (TLS_SNI_SPLIT)
+[2026-12-03 13:15:42.449] [ANTI_DPI] Upstream RST detected on 157.230.36.235:80 (TLS_SNI_SPLIT)
+[2026-12-03 13:16:15.862] [ANTI_DPI] Upstream RST detected on 23.94.83.37:52080 (TLS_SNI_SPLIT)
+[2026-12-03 13:17:29.717] [AUTO_EVOLVE] Mutated DNA=e1d129 for WIFI_f14123 -> TLS13/FRAG(split=3)
+[2026-12-03 13:17:56.518] [AUTO_EVOLVE] Mutated DNA=17698b for WIFI_f14123 -> NOISE/SNI(split=3)
+[2026-12-03 13:17:56.918] [VPN] TUN active via sing-box (:42911) -> 🇺🇸[www.v2nodes.com] ss-US-1615 | NOISE•SNI(3B) [WIFI_f14123]
+[2026-12-03 13:18:59.009] [SEARCH/Feed] q='https://t.me/s/PrivateVPNs' status=ERR count=0 (101ms) — Failed to connect to t.me/149.154.167.99:443
+[2026-12-03 13:19:00.043] [SEARCH/DDG] q='"vmess://" "vless://" site:github.com' status=OK count=0 (1012ms)
+[2026-12-03 13:19:00.072] [SEARCH/DDG] q='site:raw.githubusercontent.com vmess vless trojan' status=OK count=10 (1040ms)
+[2026-12-03 13:19:00.222] [SEARCH/DDG] q='site:github.com vmess vless subscription' status=OK count=10 (1191ms)
+[2026-12-03 13:19:00.330] [SEARCH/GitHub] q='vmess vless trojan subscription' status=OK count=15 (1162ms)
+[2026-12-03 13:19:00.649] [SEARCH/GitHub] q='shadowsocks subscription' status=OK count=15 (1611ms)
+[2026-12-03 13:19:00.652] [SEARCH/GitHub] q='free v2ray configs' status=OK count=15 (1439ms)
+[2026-12-03 13:19:00.931] [SEARCH/GitHub] q='v2ray subscription' status=OK count=15 (1906ms)
+[2026-12-03 13:19:01.100] [SEARCH/GitHub] q='xray configs' status=OK count=15 (1306ms)
+[2026-12-03 13:19:01.101] [SEARCH/ALL] q='(defaults)' status=COMPLETE count=73 (0ms) — gh=75, ddg=20
+[2026-12-03 13:19:05.417] [HARVEST] Completed auto-harvest: 765 unique configs from 1 sources
+[2026-12-03 13:20:41.605] [ANTI_DPI] Upstream RST detected on ssss.22299999.xyz:443 (TLS_SNI_SPLIT)
+[2026-12-03 13:22:47.061] [AUTO_EVOLVE] Mutated DNA=7b003a for WIFI_c5eb5a -> TLS13/SNI(split=1)
+[2026-12-03 13:22:47.292] [VPN] TUN active via sing-box (:40071) -> 🇬🇧[www.v2nodes.com] ss-GB-1247 | TLS13•SNI(1B) [WIFI_c5eb5a]
+[2026-12-03 13:23:15.508] [VPN] TUN active via sing-box (:39605) -> 🇺🇸[www.v2nodes.com] ss-US-1615 | TLS13•SNI(1B) [WIFI_c5eb5a]
+[2026-12-03 13:24:03.231] [AUTO_EVOLVE] Mutated DNA=d47b78 for WIFI_c5eb5a -> NOISE/JITT(split=5)
+[2026-12-03 13:24:03.668] [VPN] TUN active via sing-box (:40065) -> 🇫🇷[www.v2nodes.com] ss-FR-1615 | NOISE•JITT(5B) [WIFI_c5eb5a]
+[2026-12-03 13:25:32.189] [HARVEST] Completed auto-harvest: 1083 unique configs from 1 sources
+[2026-12-03 13:28:14.899] [VPN] TUN active via sing-box (:42937) -> @v2FreeHub | NOISE•JITT(5B) [WIFI_c5eb5a]
+[2026-12-03 13:28:23.487] [ANTI_DPI] Upstream RST detected on 179.254.94.184:443 (AGGRESSIVE_JITTER)
+[2026-12-03 14:06:13.917] [AUTO_EVOLVE] Mutated DNA=cfd4c1 for WIFI_c5eb5a -> QUIC/FRAG(split=3)
+[2026-12-03 14:06:14.503] [VPN] TUN active via sing-box (:42483) -> @v2FreeHub | QUIC•FRAG(3B) [WIFI_c5eb5a]
+[2026-12-03 14:06:28.928] [ANTI_DPI] Upstream RST detected on 179.254.94.184:443 (MULTI_FRAGMENT)
+[2026-12-03 15:09:51.329] [APP] Application started (2.1.18)
+[2026-12-03 15:09:55.143] [MESH_RELAY] Embedded Nostr relay listening on 0.0.0.0:4848
+[2026-12-03 15:10:25.308] [AUTO_EVOLVE] Mutated DNA=47b69b for IRANCELL_43235 -> QUIC/FRAG(split=2)
+[2026-12-03 15:10:25.843] [VPN] TUN active via sing-box (:41399) -> 🇺🇸[www.v2nodes.com] ss-US-1615 | QUIC•FRAG(2B) [IRANCELL_43235]
+[2026-12-03 15:10:32.240] [VPN] TUN active via sing-box (:37687) -> 🇺🇸[www.v2nodes.com] ss-US-1615 | QUIC•FRAG(2B) [IRANCELL_43235]
+[2026-12-03 15:10:34.722] [VPN] TUN active via sing-box (:40135) -> 🇺🇸[www.v2nodes.com] ss-US-1615 | QUIC•FRAG(2B) [IRANCELL_43235]
+[2026-12-03 16:14:34.449] [APP] Application started (2.1.18)
+[2026-12-03 16:14:37.838] [MESH_RELAY] Embedded Nostr relay listening on 0.0.0.0:4848
+[2026-12-03 16:15:00.617] [SEARCH/GitHub] q='v2ray' status=OK count=15 (1206ms)
+[2026-12-03 16:15:02.724] [SEARCH/DDG] q='v2ray vmess vless' status=OK count=10 (3315ms)
+[2026-12-03 16:15:02.726] [SEARCH/ALL] q='v2ray' status=COMPLETE count=25 (0ms) — gh=15, ddg=10
+[2026-12-03 16:15:02.726] [SEARCH/AdvancedSearch] q='v2ray' status=OK count=26 (3325ms)
+[2026-12-03 16:15:22.362] [SELFTEST_FAIL] Sanctioned & Social Services Baseline | B0: Timed out waiting for 15000 ms
+x3.B0: Timed out waiting for 15000 ms
+	at x3.C0.run(SourceFile:28)
+	at x3.T.run(SourceFile:2)
+	at x3.W.m0(SourceFile:140)
+	at x3.F.run(SourceFile:56)
+	at java.lang.Thread.run(Thread.java:1571)
+
+[2026-12-03 16:15:24.047] [SELFTEST_FAIL] PolyMorph Protocol Engine (5 Chameleon Skins) | IllegalArgumentException: Skin mismatch: expected=DNS_COVERT actual=PURE_NOISE
+java.lang.IllegalArgumentException: Skin mismatch: expected=DNS_COVERT actual=PURE_NOISE
+	at K2.f.r(SourceFile:1043)
+	at K2.f.n(SourceFile:73)
+	at K2.m.r(SourceFile:28)
+	at K2.m.k(SourceFile:12)
+	at a.a.K(SourceFile:4)
+	at x3.E.E(SourceFile:73)
+	at K2.n.r(SourceFile:36)
+[2026-12-03 16:15:27.056] [SELFTEST_FAIL] Anti-DPI Desync Shield & Auto-Evolve | TimeoutException: null
+java.util.concurrent.TimeoutException
+	at java.util.concurrent.FutureTask.get(FutureTask.java:206)
+	at K2.j.r(SourceFile:289)
+	at K2.j.n(SourceFile:40)
+	at K2.m.r(SourceFile:28)
+	at K2.m.k(SourceFile:12)
+	at a.a.K(SourceFile:4)
+	at x3.E.E(SourceFile:73)
+[2026-12-03 16:15:27.058] [SELFTEST] Completed self-test: 14/17 passed

@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">MariaRay</string>
+    <string name="nav_home">خانه</string>
+    <string name="nav_proxies">پروکسی‌ها</string>
+    <string name="nav_discover">کشف</string>
+    <string name="nav_settings">تنظیمات</string>
+    <string name="tap_to_connect">برای اتصال خودکار لمس کنید</string>
+    <string name="tap_to_stop">برای قطع اتصال لمس کنید</string>
+    <string name="scanning_network">در حال اسکن و بررسی</string>
+    <string name="connected_label">تونل امن فعال است</string>
+    <string name="hint_input">لینک ساب / base64 / کانفیگ‌ها (vless://, hy2://, tuic://, ...)</string>
+    <string name="hint_search">عبارت جستجو (خالی = جستجوی خودکار چندمنبعی)</string>
+</resources>

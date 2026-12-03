@@ -77,6 +77,7 @@ import com.mariaray.app.data.local.MeshChannelEntity
 import com.mariaray.app.data.local.MeshEventEntity
 import com.mariaray.app.data.local.MeshPeerEntity
 import com.mariaray.app.ui.components.QrCodeDialog
+import com.mariaray.app.ui.i18n.S
 import com.mariaray.app.ui.theme.JetBrainsMonoFamily
 import com.mariaray.app.ui.theme.MariaColors
 import java.text.SimpleDateFormat
@@ -110,6 +111,7 @@ fun MeshScreen(
     onCopy: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val str = S
     val context = LocalContext.current
     var subTab by remember { mutableIntStateOf(0) } // 0 = Chat & Channels, 1 = Peers & Survival
     var draftText by remember { mutableStateOf("") }
@@ -162,15 +164,15 @@ fun MeshScreen(
                             Spacer(Modifier.width(8.dp))
                             Column {
                                 Text(
-                                    text = "Intranet P2P Nostr Mesh",
+                                    text = str.meshTitle,
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                     color = MariaColors.InkPrimary
                                 )
                                 Text(
                                     text = if (meshState.isRunning) {
-                                        "Relay ON :${meshState.port} • ${peers.size} peers • $totalEventsCount msgs"
+                                        String.format(str.meshRelayOnFmt, meshState.port, peers.size, totalEventsCount)
                                     } else {
-                                        "Relay Paused • Offline/Intranet ready"
+                                        str.meshRelayPaused
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (meshState.isRunning) MariaColors.EmeraldSignal else MariaColors.InkSecondary
@@ -204,33 +206,33 @@ fun MeshScreen(
                     ) {
                         MeshActionPill(
                             icon = Icons.Rounded.Add,
-                            label = "Join / Peer",
+                            label = str.meshJoinPeer,
                             tag = "mesh_join_button",
                             onClick = { showJoinDialog = true }
                         )
                         MeshActionPill(
                             icon = Icons.Rounded.Bluetooth,
-                            label = "BT Beacon",
+                            label = str.meshBtBeacon,
                             tag = "mesh_bt_beacon_button",
                             onClick = { showBtBeaconDialog = true }
                         )
                         MeshActionPill(
                             icon = Icons.Rounded.QrCode2,
-                            label = "My QR",
+                            label = str.meshMyQr,
                             tag = "mesh_qr_button",
                             onClick = {
-                                qrPayload = "My P2P Nostr Node" to onBuildMyPeerInviteUri()
+                                qrPayload = str.meshMyQr to onBuildMyPeerInviteUri()
                             }
                         )
                         MeshActionPill(
                             icon = Icons.Rounded.GroupAdd,
-                            label = "New Group",
+                            label = str.meshNewGroup,
                             tag = "mesh_new_group_button",
                             onClick = { showNewRoomDialog = true }
                         )
                         MeshActionPill(
                             icon = Icons.Rounded.Refresh,
-                            label = "Sync",
+                            label = str.meshSync,
                             tag = "mesh_sync_button",
                             onClick = onSyncNow
                         )
@@ -248,7 +250,7 @@ fun MeshScreen(
                 FilterChip(
                     selected = subTab == 0,
                     onClick = { subTab = 0 },
-                    label = { Text("Channels & Chat (${channels.size})") },
+                    label = { Text("${str.meshChannelsChat} (${channels.size})") },
                     modifier = Modifier.weight(1f),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MariaColors.ElectricViolet.copy(alpha = 0.25f),
@@ -258,7 +260,7 @@ fun MeshScreen(
                 FilterChip(
                     selected = subTab == 1,
                     onClick = { subTab = 1 },
-                    label = { Text("Peers & Bridges (${peers.size + bridges.size})") },
+                    label = { Text("${str.meshPeersBridges} (${peers.size + bridges.size})") },
                     modifier = Modifier.weight(1f),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MariaColors.LuminousCyan.copy(alpha = 0.22f),
@@ -322,12 +324,12 @@ fun MeshScreen(
                             TextButton(
                                 onClick = {
                                     val uri = onBuildRoomInviteUri(activeChannel)
-                                    qrPayload = "Invite to ${activeChannel.name}" to uri
+                                    qrPayload = "${str.inviteKey}: ${activeChannel.name}" to uri
                                 }
                             ) {
                                 Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Invite Key", color = MariaColors.EmeraldSignal)
+                                Text(str.inviteKey, color = MariaColors.EmeraldSignal)
                             }
                         }
                     }
@@ -346,13 +348,13 @@ fun MeshScreen(
                             modifier = Modifier.padding(20.dp)
                         ) {
                             Text(
-                                text = "No messages in ${activeChannel?.name ?: "channel"} yet",
+                                text = String.format(str.noMessagesYetFmt, activeChannel?.name ?: ""),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MariaColors.InkPrimary
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "Post a message or drop a working proxy below. Every connected peer automatically signs, verifies & relays it without central servers.",
+                                text = str.noMessagesDesc,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MariaColors.InkSecondary
                             )
@@ -388,7 +390,7 @@ fun MeshScreen(
                     OutlinedTextField(
                         value = draftText,
                         onValueChange = { draftText = it },
-                        placeholder = { Text("Message or paste invite/config...") },
+                        placeholder = { Text(str.meshMessageHint) },
                         maxLines = 3,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
@@ -458,15 +460,15 @@ fun MeshScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Freedom Bridge (Phone-to-Phone PolyMorph)",
+                                            text = str.freedomBridgeTitle,
                                             style = MaterialTheme.typography.titleMedium,
                                             color = MariaColors.EmeraldSignal
                                         )
                                         Text(
                                             text = if (meshState.bridgeRunning) {
-                                                "Sharing :${meshState.bridgePort} • Skin=${meshState.bridgeSkin}"
+                                                String.format(str.freedomBridgeSharingFmt, meshState.bridgePort, meshState.bridgeSkin)
                                             } else {
-                                                "Let another phone tunnel through you over rotating wire skins"
+                                                str.freedomBridgeIdleDesc
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MariaColors.InkSecondary
@@ -496,17 +498,17 @@ fun MeshScreen(
                                         ) {
                                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
-                                            Text("Copy st1: Token", color = MariaColors.LuminousCyan)
+                                            Text(str.copySt1Token, color = MariaColors.LuminousCyan)
                                         }
                                         OutlinedButton(
                                             onClick = {
-                                                qrPayload = "Freedom Bridge Invite" to meshState.bridgeInviteToken
+                                                qrPayload = str.bridgeQr to meshState.bridgeInviteToken
                                             },
                                             modifier = Modifier.testTag("qr_bridge_token_button")
                                         ) {
                                             Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
-                                            Text("Bridge QR", color = MariaColors.InkPrimary)
+                                            Text(str.bridgeQr, color = MariaColors.InkPrimary)
                                         }
                                     }
                                 }
@@ -545,10 +547,10 @@ fun MeshScreen(
                                             colors = ButtonDefaults.buttonColors(containerColor = MariaColors.EmeraldSignal),
                                             modifier = Modifier.testTag("connect_bridge_${br.bridgeId}")
                                         ) {
-                                            Text("Connect", color = MariaColors.ObsidianBg)
+                                            Text(str.connect, color = MariaColors.ObsidianBg)
                                         }
                                         IconButton(onClick = { onDeleteBridge(br.bridgeId) }) {
-                                            Icon(Icons.Rounded.Delete, contentDescription = "Delete bridge", tint = MariaColors.CoralError)
+                                            Icon(Icons.Rounded.Delete, contentDescription = str.delete, tint = MariaColors.CoralError)
                                         }
                                     }
                                 }
@@ -565,22 +567,24 @@ fun MeshScreen(
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Text(
-                                    text = "How to Survive National Intranet & Blackouts",
+                                    text = str.survivalGuideTitle,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MariaColors.LuminousCyan
                                 )
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    text = "1. Iran Intranet: Any friend with domestic Fiber/ADSL keeps Relay ON (:4848) and shares IP:4848 or My QR.\n" +
-                                        "2. Stealth LAN / Hotspot mDNS: ${if (meshState.isStealthDiscovery) "Signatureless HMAC rolling tags active (no fixed signatures)" else "Standard LAN mDNS"}.\n" +
-                                        "3. Stealth Bluetooth Tag: Copy '${meshState.bluetoothBeacon}' (rotates every 10 min, looks like an ordinary Pixel/Galaxy/Redmi device!) as your BT name, and paste neighbors' tags in Join / Peer.\n" +
-                                        "4. Freedom Bridge: Toggle Share above and send st1:... token or QR so others tunnel full internet over PolyMorph Chameleon.",
+                                    text = buildString {
+                                        appendLine(str.survivalStep1)
+                                        appendLine(if (meshState.isStealthDiscovery) str.survivalStep2Stealth else str.survivalStep2Standard)
+                                        appendLine(String.format(str.survivalStep3Fmt, meshState.bluetoothBeacon))
+                                        append(str.survivalStep4)
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MariaColors.InkSecondary
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 Text(
-                                    text = "Detected Interfaces: ${meshState.localIps.joinToString(", ").ifBlank { "127.0.0.1" }}",
+                                    text = String.format(str.detectedInterfacesFmt, meshState.localIps.joinToString(", ").ifBlank { "127.0.0.1" }),
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
                                     color = MariaColors.InkPrimary
                                 )
@@ -596,7 +600,7 @@ fun MeshScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "No peers discovered yet. Connect via Hotspot/Wi-Fi or tap 'Join / Peer' to add a friend's IP:Port, stealth BT tag, st1:... bridge, or mray:// invite.",
+                                    text = str.noPeersDesc,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MariaColors.InkSecondary,
                                     modifier = Modifier.padding(16.dp)
@@ -666,11 +670,11 @@ fun MeshScreen(
         AlertDialog(
             onDismissRequest = { showJoinDialog = false },
             containerColor = MariaColors.SurfaceNavy,
-            title = { Text("Join Room or Add Peer", color = MariaColors.InkPrimary) },
+            title = { Text(str.joinDialogTitle, color = MariaColors.InkPrimary) },
             text = {
                 Column {
                     Text(
-                        text = "Paste an IP:Port, stealth Bluetooth tag (e.g. Pixel-a4f9...), Freedom Bridge token (st1:...), or an mray://room?... invite:",
+                        text = str.joinDialogDesc,
                         style = MaterialTheme.typography.bodySmall,
                         color = MariaColors.InkSecondary
                     )
@@ -678,7 +682,7 @@ fun MeshScreen(
                     OutlinedTextField(
                         value = input,
                         onValueChange = { input = it },
-                        placeholder = { Text("192.168.43.1:4848 or Pixel-... or st1:...") },
+                        placeholder = { Text(str.joinDialogHint) },
                         maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -692,12 +696,12 @@ fun MeshScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MariaColors.ElectricViolet)
                 ) {
-                    Text("Connect / Join")
+                    Text(str.connectJoin)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showJoinDialog = false }) {
-                    Text("Cancel", color = MariaColors.InkSecondary)
+                    Text(str.cancel, color = MariaColors.InkSecondary)
                 }
             }
         )
@@ -710,13 +714,13 @@ fun MeshScreen(
         AlertDialog(
             onDismissRequest = { showNewRoomDialog = false },
             containerColor = MariaColors.SurfaceNavy,
-            title = { Text("Create Mesh Channel or Encrypted Group", color = MariaColors.InkPrimary) },
+            title = { Text(str.newGroupDialogTitle, color = MariaColors.InkPrimary) },
             text = {
                 Column {
                     OutlinedTextField(
                         value = roomName,
                         onValueChange = { roomName = it },
-                        label = { Text("Channel / Group Name") },
+                        label = { Text(str.channelGroupName) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -727,8 +731,8 @@ fun MeshScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Private Encrypted (AES-256-GCM)", color = MariaColors.InkPrimary, style = MaterialTheme.typography.bodyMedium)
-                            Text("Generates invite code & key for trusted friends", color = MariaColors.InkSecondary, style = MaterialTheme.typography.labelSmall)
+                            Text(str.privateEncrypted, color = MariaColors.InkPrimary, style = MaterialTheme.typography.bodyMedium)
+                            Text(str.privateEncryptedDesc, color = MariaColors.InkSecondary, style = MaterialTheme.typography.labelSmall)
                         }
                         Switch(checked = isPrivate, onCheckedChange = { isPrivate = it })
                     }
@@ -736,7 +740,7 @@ fun MeshScreen(
                     OutlinedTextField(
                         value = aliasDraft,
                         onValueChange = { aliasDraft = it },
-                        label = { Text("Your Mesh Nickname") },
+                        label = { Text(str.yourMeshNickname) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -753,12 +757,12 @@ fun MeshScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MariaColors.EmeraldSignal)
                 ) {
-                    Text("Create", color = MariaColors.ObsidianBg)
+                    Text(str.create, color = MariaColors.ObsidianBg)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showNewRoomDialog = false }) {
-                    Text("Cancel", color = MariaColors.InkSecondary)
+                    Text(str.cancel, color = MariaColors.InkSecondary)
                 }
             }
         )
@@ -768,11 +772,11 @@ fun MeshScreen(
         AlertDialog(
             onDismissRequest = { showBtBeaconDialog = false },
             containerColor = MariaColors.SurfaceNavy,
-            title = { Text("Bluetooth Name Stealth Beacon", color = MariaColors.InkPrimary) },
+            title = { Text(str.btDialogTitle, color = MariaColors.InkPrimary) },
             text = {
                 Column {
                     Text(
-                        text = "Encode your Relay IP & Port into a tiny tag that fits inside Android's Bluetooth Device Name (visible to nearby devices without internet or pairing):",
+                        text = str.btDialogDesc,
                         style = MaterialTheme.typography.bodySmall,
                         color = MariaColors.InkSecondary
                     )
@@ -795,7 +799,7 @@ fun MeshScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Full endpoint: ${meshState.primaryEndpoint}",
+                        text = String.format(str.fullEndpointFmt, meshState.primaryEndpoint),
                         style = MaterialTheme.typography.labelSmall,
                         color = MariaColors.InkMuted
                     )
@@ -814,12 +818,12 @@ fun MeshScreen(
                 ) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = MariaColors.ObsidianBg, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Copy & Open BT Settings", color = MariaColors.ObsidianBg)
+                    Text(str.copyAndOpenBt, color = MariaColors.ObsidianBg)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showBtBeaconDialog = false }) {
-                    Text("Close", color = MariaColors.InkSecondary)
+                    Text(str.close, color = MariaColors.InkSecondary)
                 }
             }
         )
@@ -936,7 +940,7 @@ private fun MeshEventBubble(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("Import & Connect Shared Proxy", color = MariaColors.EmeraldSignal)
+                    Text(S.importConnectSharedProxy, color = MariaColors.EmeraldSignal)
                 }
             }
         }

@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">MariaRay</string>
+    <string name="nav_home">Главная</string>
+    <string name="nav_proxies">Прокси</string>
+    <string name="nav_discover">Поиск</string>
+    <string name="nav_settings">Настройки</string>
+    <string name="tap_to_connect">Нажмите для автоподключения</string>
+    <string name="tap_to_stop">Нажмите для отключения</string>
+    <string name="scanning_network">Сканирование и проверка</string>
+    <string name="connected_label">Защищённый туннель активен</string>
+    <string name="hint_input">Подписка / base64 / конфиги (vless://, hy2://, ...)</string>
+    <string name="hint_search">Поисковый запрос (пусто = автопоиск)</string>
+</resources>

@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">MariaRay</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_proxies">البروكسيات</string>
+    <string name="nav_discover">اكتشاف</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="tap_to_connect">انقر للاتصال التلقائي</string>
+    <string name="tap_to_stop">انقر لقطع الاتصال</string>
+    <string name="scanning_network">جارٍ الفحص والتحقق</string>
+    <string name="connected_label">النفق الآمن نشط</string>
+    <string name="hint_input">رابط اشتراك / base64 / إعدادات (vless://, hy2://, ...)</string>
+    <string name="hint_search">بحث (اتركه فارغاً للبحث التلقائي)</string>
+</resources>

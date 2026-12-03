@@ -317,13 +317,15 @@ object PolyMorphEngine {
                     deriveGrammar(sharedSecretB64, nonce, ChameleonSkin.PURE_NOISE)
                 }
             }
-            // DNS length-prefixed covert packet (2-byte len, then DNS header with qdcount=1 at +4..+5)
+            // DNS length-prefixed covert packet: [0..1]=len, [2..3]=TXID, [4..5]=flags(0x01,0x00), [6..7]=QDCOUNT(0x00,0x01), [8..9]=ANCOUNT(0x00,0x00)
             else -> {
                 val b0 = peek[0].toInt() and 0xFF
                 val b1 = peek[1].toInt() and 0xFF
                 val dnsLen = (b0 shl 8) or b1
-                if (dnsLen in 24..512 && read >= 12 && peek[6] == 0x00.toByte() && peek[7] == 0x01.toByte() &&
-                    peek[4] == 0x00.toByte() && (peek[5].toInt() and 0xFF) <= 0x10
+                if (dnsLen in 24..512 && read >= 14 &&
+                    peek[4] == 0x01.toByte() && peek[5] == 0x00.toByte() &&
+                    peek[6] == 0x00.toByte() && peek[7] == 0x01.toByte() &&
+                    peek[8] == 0x00.toByte() && peek[9] == 0x00.toByte()
                 ) {
                     val lenBytes = readExact(input, 2)
                     val pkt = readExact(input, ((lenBytes[0].toInt() and 0xFF) shl 8) or (lenBytes[1].toInt() and 0xFF))

@@ -42,11 +42,13 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeveloperMode
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
@@ -82,6 +84,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.mariaray.app.data.model.ConnectionStage
 import com.mariaray.app.data.model.SanctionedService
 import com.mariaray.app.data.model.ServiceStatus
+import com.mariaray.app.ui.i18n.S
 import com.mariaray.app.ui.theme.JetBrainsMonoFamily
 import com.mariaray.app.ui.theme.MariaColors
 
@@ -240,9 +243,9 @@ fun CircularConnectRing(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = when {
-                        isWorking -> "STOP"
-                        isConnected -> "CONNECTED"
-                        else -> "CONNECT"
+                        isWorking -> S.stopCap
+                        isConnected -> S.connectedCap
+                        else -> S.connectCap
                     },
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
@@ -252,9 +255,9 @@ fun CircularConnectRing(
                 )
                 Text(
                     text = when {
-                        isWorking -> stage.label
-                        isConnected -> "Tap to disconnect"
-                        else -> "1-Tap Auto"
+                        isWorking -> S.stageLabel(stage)
+                        isConnected -> S.tapToDisconnect
+                        else -> S.oneTapAuto
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = MariaColors.InkSecondary,
@@ -270,7 +273,9 @@ fun CircularConnectRing(
 
 fun serviceIcon(service: SanctionedService): ImageVector = when (service) {
     SanctionedService.GEMINI -> Icons.Rounded.AutoAwesome
-    SanctionedService.AI_STUDIO -> Icons.Rounded.Psychology
+    SanctionedService.COLAB -> Icons.Rounded.Science
+    SanctionedService.KAGGLE -> Icons.Rounded.Insights
+    SanctionedService.HUGGINGFACE -> Icons.Rounded.Psychology
     SanctionedService.INSTAGRAM -> Icons.Rounded.PhotoCamera
     SanctionedService.WHATSAPP -> Icons.AutoMirrored.Rounded.Chat
     SanctionedService.TELEGRAM -> Icons.AutoMirrored.Rounded.Send
@@ -299,7 +304,7 @@ fun ServiceReachabilityBadges(
     if (items.isEmpty()) {
         if (showUnknownPlaceholder) {
             Text(
-                text = "Service reachability not tested yet",
+                text = S.serviceUnknownPlaceholder,
                 style = MaterialTheme.typography.labelSmall,
                 color = MariaColors.InkMuted,
                 modifier = modifier
@@ -468,12 +473,12 @@ fun QrCodeDialog(
             TextButton(onClick = onCopy) {
                 Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Copy", color = MariaColors.LuminousCyan)
+                Text(S.copy, color = MariaColors.LuminousCyan)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close", color = MariaColors.InkSecondary)
+                Text(S.close, color = MariaColors.InkSecondary)
             }
         }
     )

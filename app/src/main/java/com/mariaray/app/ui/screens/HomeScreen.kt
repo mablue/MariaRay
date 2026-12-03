@@ -25,8 +25,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -58,6 +60,8 @@ import com.mariaray.app.data.model.RoutingMode
 import com.mariaray.app.ui.components.CircularConnectRing
 import com.mariaray.app.ui.components.ServiceReachabilityBadges
 import com.mariaray.app.ui.components.TrafficSparkline
+import com.mariaray.app.ui.i18n.AppLanguage
+import com.mariaray.app.ui.i18n.S
 import com.mariaray.app.ui.theme.JetBrainsMonoFamily
 import com.mariaray.app.ui.theme.MariaColors
 
@@ -70,6 +74,8 @@ fun HomeScreen(
     totalProxyCount: Int = verifiedCount,
     sourceCount: Int,
     coreCaps: CoreCapabilities,
+    currentLanguage: AppLanguage = AppLanguage.SYSTEM,
+    onSetLanguage: (AppLanguage) -> Unit = {},
     onMainActionClick: () -> Unit,
     onRoutingModeChange: (RoutingMode) -> Unit,
     onOpenProxies: () -> Unit,
@@ -78,7 +84,9 @@ fun HomeScreen(
     onMutateDna: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val str = S
     var showModeMenu by remember { mutableStateOf(false) }
+    var showLangMenu by remember { mutableStateOf(false) }
 
     val progressFraction = if (progress.total > 0) {
         progress.current.toFloat() / progress.total.toFloat()
@@ -144,7 +152,7 @@ fun HomeScreen(
                             color = MariaColors.InkPrimary
                         )
                         Text(
-                            text = if (coreCaps.hasAnyCore) "Dual-Core Ready • TUN" else "Core Missing",
+                            text = if (coreCaps.hasAnyCore) str.dualCoreReadyTun else str.coreMissing,
                             style = MaterialTheme.typography.labelSmall,
                             color = MariaColors.InkSecondary
                         )
@@ -152,13 +160,58 @@ fun HomeScreen(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        IconButton(
+                            onClick = { showLangMenu = true },
+                            modifier = Modifier.testTag("home_language_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Translate,
+                                contentDescription = str.languageSectionTitle,
+                                tint = MariaColors.LuminousCyan,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showLangMenu,
+                            onDismissRequest = { showLangMenu = false },
+                            containerColor = MariaColors.SurfaceElevated
+                        ) {
+                            AppLanguage.entries.forEach { lang ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = lang.nativeName,
+                                                color = if (currentLanguage == lang) MariaColors.LuminousCyan else MariaColors.InkPrimary
+                                            )
+                                            if (currentLanguage == lang) {
+                                                Spacer(Modifier.width(8.dp))
+                                                Icon(
+                                                    Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = MariaColors.LuminousCyan,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onClick = {
+                                        onSetLanguage(lang)
+                                        showLangMenu = false
+                                    },
+                                    modifier = Modifier.testTag("home_lang_${lang.code}")
+                                )
+                            }
+                        }
+                    }
                     IconButton(
                         onClick = onOpenLiveDebug,
                         modifier = Modifier.testTag("home_live_debug_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.BugReport,
-                            contentDescription = "Live Debug",
+                            contentDescription = str.liveDebug,
                             tint = MariaColors.InkSecondary,
                             modifier = Modifier.size(20.dp)
                         )
@@ -184,7 +237,7 @@ fun HomeScreen(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = settings.routingMode.label,
+                                    text = str.routingLabel(settings.routingMode),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MariaColors.InkPrimary
                                 )
@@ -199,9 +252,9 @@ fun HomeScreen(
                                 DropdownMenuItem(
                                     text = {
                                         Column {
-                                            Text(mode.label, color = MariaColors.InkPrimary)
+                                            Text(str.routingLabel(mode), color = MariaColors.InkPrimary)
                                             Text(
-                                                mode.subtitle,
+                                                str.routingSubtitle(mode),
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = MariaColors.InkSecondary
                                             )
@@ -231,7 +284,7 @@ fun HomeScreen(
 
             // Single concise status line
             Text(
-                text = progress.stage.label,
+                text = str.stageLabel(progress.stage),
                 style = MaterialTheme.typography.headlineSmall,
                 color = when (progress.stage) {
                     ConnectionStage.CONNECTED -> MariaColors.EmeraldSignal
@@ -242,7 +295,11 @@ fun HomeScreen(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = progress.message,
+                text = if (progress.stage == ConnectionStage.IDLE && progress.message.startsWith("Tap to auto-discover")) {
+                    str.tapToDiscoverHint
+                } else {
+                    progress.message
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MariaColors.InkSecondary,
                 textAlign = TextAlign.Center,
@@ -282,22 +339,22 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Found ${progress.stageStats.harvested}",
+                            text = "${str.foundLabel} ${progress.stageStats.harvested}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MariaColors.InkSecondary
                         )
                         Text(
-                            text = "TCP ${progress.stageStats.tcpPassed}",
+                            text = "${str.tcpLabel} ${progress.stageStats.tcpPassed}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MariaColors.InkSecondary
                         )
                         Text(
-                            text = "HTTP ${progress.stageStats.httpPassed}",
+                            text = "${str.httpLabel} ${progress.stageStats.httpPassed}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MariaColors.LuminousCyan
                         )
                         Text(
-                            text = "Fast ${progress.stageStats.speedPassed}",
+                            text = "${str.fastLabel} ${progress.stageStats.speedPassed}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MariaColors.EmeraldSignal
                         )
@@ -323,7 +380,7 @@ fun HomeScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = activeNode?.remark ?: (progress.activeNodeName ?: "Freedom Bridge"),
+                                    text = activeNode?.remark ?: (progress.activeNodeName ?: str.freedomBridgeName),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MariaColors.InkPrimary,
                                     maxLines = 1,
@@ -427,7 +484,7 @@ fun HomeScreen(
                                         .clickable(onClick = onMutateDna)
                                 ) {
                                     Text(
-                                        text = "Mutate",
+                                        text = str.mutate,
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                         color = MariaColors.InkPrimary,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -465,7 +522,7 @@ fun HomeScreen(
                             color = MariaColors.LuminousCyan
                         )
                         Text(
-                            text = if (verifiedCount == 0 && totalProxyCount > 0) "TCP-Alive Nodes" else "Verified Nodes",
+                            text = if (verifiedCount == 0 && totalProxyCount > 0) str.tcpAliveNodes else str.verifiedNodes,
                             style = MaterialTheme.typography.labelMedium,
                             color = MariaColors.InkSecondary
                         )
@@ -492,7 +549,7 @@ fun HomeScreen(
                                 color = MariaColors.ElectricViolet
                             )
                             Text(
-                                text = "Auto Sources",
+                                text = str.autoSources,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MariaColors.InkSecondary
                             )

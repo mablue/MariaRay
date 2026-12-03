@@ -58,6 +58,7 @@ import com.mariaray.app.core.github.DeviceCodeInfo
 import com.mariaray.app.data.local.SubscriptionSourceEntity
 import com.mariaray.app.data.local.UserSettings
 import com.mariaray.app.ui.components.QrCodeDialog
+import com.mariaray.app.ui.i18n.S
 import com.mariaray.app.ui.theme.JetBrainsMonoFamily
 import com.mariaray.app.ui.theme.MariaColors
 
@@ -83,6 +84,7 @@ fun DiscoverSubScreen(
     onCopy: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val str = S
     val context = LocalContext.current
     var rawInput by remember(settings.customInput) { mutableStateOf(settings.customInput) }
     var searchQuery by remember { mutableStateOf("") }
@@ -109,13 +111,13 @@ fun DiscoverSubScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Discover & GitHub Sub",
+                text = str.discoverTitle,
                 style = MaterialTheme.typography.headlineSmall,
                 color = MariaColors.InkPrimary
             )
 
             // 1. Multi-Source Advanced Search
-            SectionCard(title = "Advanced Multi-Source Search (GitHub, DDG, Telegram)") {
+            SectionCard(title = str.advSearchTitle) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -123,7 +125,7 @@ fun DiscoverSubScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Query or Telegram channel (blank = defaults)") },
+                        placeholder = { Text(str.advSearchHint) },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
@@ -192,11 +194,11 @@ fun DiscoverSubScreen(
             }
 
             // 2. Direct Paste / Import Configs or Sub URLs
-            SectionCard(title = "Import Configs, Base64, or Subscription URL") {
+            SectionCard(title = str.importSectionTitle) {
                 OutlinedTextField(
                     value = rawInput,
                     onValueChange = { rawInput = it },
-                    placeholder = { Text("Paste vless://, hy2://, tuic://, vmess://, ss://, wg://, or https://...") },
+                    placeholder = { Text(str.importHint) },
                     minLines = 3,
                     maxLines = 5,
                     modifier = Modifier
@@ -210,16 +212,16 @@ fun DiscoverSubScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = MariaColors.LuminousCyan),
                         modifier = Modifier.testTag("import_save_button")
                     ) {
-                        Text("Import & Save", color = MariaColors.ObsidianBg, fontWeight = FontWeight.Bold)
+                        Text(str.importAndSave, color = MariaColors.ObsidianBg, fontWeight = FontWeight.Bold)
                     }
                     OutlinedButton(onClick = { rawInput = "" }) {
-                        Text("Clear", color = MariaColors.InkSecondary)
+                        Text(str.clear, color = MariaColors.InkSecondary)
                     }
                 }
             }
 
             // 3. Managed Auto-Harvest Sources
-            SectionCard(title = "Auto-Discovery Feeds (${sources.count { it.enabled }}/${sources.size} active)") {
+            SectionCard(title = String.format(str.autoFeedsTitleFmt, sources.count { it.enabled }, sources.size)) {
                 sources.forEach { src ->
                     Row(
                         modifier = Modifier
@@ -260,10 +262,10 @@ fun DiscoverSubScreen(
             }
 
             // 4. GitHub Subscription Publisher (Device Flow OAuth + PAT)
-            SectionCard(title = "GitHub Subscription Publisher") {
+            SectionCard(title = str.ghPubTitle) {
                 if (settings.githubToken.isBlank()) {
                     Text(
-                        text = "Sign in with GitHub Device Flow OAuth or paste a Personal Access Token (gist/repo scope) to publish your filtered subscription.",
+                        text = str.ghDesc,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MariaColors.InkSecondary
                     )
@@ -272,7 +274,7 @@ fun DiscoverSubScreen(
                     OutlinedTextField(
                         value = clientIdInput,
                         onValueChange = { clientIdInput = it },
-                        label = { Text("GitHub OAuth App Client ID (Device Flow)") },
+                        label = { Text(str.ghClientIdLabel) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -284,7 +286,7 @@ fun DiscoverSubScreen(
                             .fillMaxWidth()
                             .testTag("github_device_flow_button")
                     ) {
-                        Text("Sign in via GitHub Device Flow")
+                        Text(str.ghSignInDeviceFlow)
                     }
 
                     if (deviceCode != null) {
@@ -296,13 +298,13 @@ fun DiscoverSubScreen(
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(
-                                    text = "User Code: ${deviceCode.userCode}",
+                                    text = String.format(str.ghUserCodeFmt, deviceCode.userCode),
                                     style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFamily),
                                     color = MariaColors.LuminousCyan
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TextButton(onClick = { onCopy(deviceCode.userCode, "Code copied") }) {
-                                        Text("Copy Code")
+                                        Text(str.ghCopyCode)
                                     }
                                     TextButton(onClick = {
                                         context.startActivity(
@@ -311,7 +313,7 @@ fun DiscoverSubScreen(
                                     }) {
                                         Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Open GitHub")
+                                        Text(str.openGithub)
                                     }
                                 }
                             }
@@ -322,7 +324,7 @@ fun DiscoverSubScreen(
                     OutlinedTextField(
                         value = patInput,
                         onValueChange = { patInput = it },
-                        label = { Text("Or Personal Access Token (ghp_... / github_pat_...)") },
+                        label = { Text(str.ghPatLabel) },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -335,7 +337,7 @@ fun DiscoverSubScreen(
                             .fillMaxWidth()
                             .testTag("github_pat_connect_button")
                     ) {
-                        Text("Connect with Token", color = MariaColors.LuminousCyan)
+                        Text(str.ghConnectToken, color = MariaColors.LuminousCyan)
                     }
                 } else {
                     Row(
@@ -344,12 +346,12 @@ fun DiscoverSubScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Connected: @${settings.githubUser}",
+                            text = String.format(str.ghConnectedAsFmt, settings.githubUser),
                             style = MaterialTheme.typography.titleMedium,
                             color = MariaColors.EmeraldSignal
                         )
                         TextButton(onClick = onDisconnectGitHub) {
-                            Text("Sign Out", color = MariaColors.CoralError)
+                            Text(str.signOut, color = MariaColors.CoralError)
                         }
                     }
 
@@ -359,7 +361,7 @@ fun DiscoverSubScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Base64 encode subscription ($verifiedCount verified nodes)",
+                            text = String.format(str.ghBase64EncodeFmt, verifiedCount),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MariaColors.InkSecondary
                         )
@@ -376,7 +378,7 @@ fun DiscoverSubScreen(
                     ) {
                         Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Publish Secret GitHub Gist Sub")
+                        Text(str.ghPublishGist)
                     }
 
                     Spacer(Modifier.height(10.dp))
@@ -384,14 +386,14 @@ fun DiscoverSubScreen(
                         OutlinedTextField(
                             value = repoOwner,
                             onValueChange = { repoOwner = it },
-                            label = { Text("Owner") },
+                            label = { Text(str.ownerLabel) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
                             value = repoName,
                             onValueChange = { repoName = it },
-                            label = { Text("Repo") },
+                            label = { Text(str.repoLabel) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -400,7 +402,7 @@ fun DiscoverSubScreen(
                     OutlinedTextField(
                         value = repoPath,
                         onValueChange = { repoPath = it },
-                        label = { Text("File path in repo") },
+                        label = { Text(str.filePathInRepoLabel) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -411,7 +413,7 @@ fun DiscoverSubScreen(
                             .fillMaxWidth()
                             .testTag("publish_repo_button")
                     ) {
-                        Text("Publish to GitHub Repository", color = MariaColors.LuminousCyan)
+                        Text(str.ghPublishRepo, color = MariaColors.LuminousCyan)
                     }
 
                     if (settings.githubLastPublishedUrl.isNotBlank()) {

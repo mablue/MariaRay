@@ -47,12 +47,28 @@ enum class SanctionedService(
         expectedTokens = listOf("gemini", "google", "<html", "<!doctype"),
         acceptedCodes = 200..399
     ),
-    AI_STUDIO(
-        id = "aistudio",
-        displayName = "AI Studio",
-        shortBadge = "AIS",
-        probeUrl = "https://aistudio.google.com/",
-        expectedTokens = listOf("aistudio", "google", "accounts.google", "<html"),
+    COLAB(
+        id = "colab",
+        displayName = "Colab",
+        shortBadge = "Colab",
+        probeUrl = "https://colab.research.google.com/",
+        expectedTokens = listOf("colab", "google", "accounts.google", "<html", "<!doctype"),
+        acceptedCodes = 200..399
+    ),
+    KAGGLE(
+        id = "kaggle",
+        displayName = "Kaggle",
+        shortBadge = "Kgl",
+        probeUrl = "https://www.kaggle.com/",
+        expectedTokens = listOf("kaggle", "<html", "<!doctype"),
+        acceptedCodes = 200..399
+    ),
+    HUGGINGFACE(
+        id = "huggingface",
+        displayName = "HuggingFace",
+        shortBadge = "HF",
+        probeUrl = "https://huggingface.co/",
+        expectedTokens = listOf("hugging face", "huggingface", "<html", "<!doctype"),
         acceptedCodes = 200..399
     ),
     INSTAGRAM(
@@ -233,3 +249,38 @@ data class StageStats(
     val speedPassed: Int = 0,
     val serviceChecked: Int = 0
 )
+
+@Serializable
+enum class ProxySortFactor(val label: String, val shortLabel: String) {
+    PING("Lowest Ping", "Ping"),
+    SPEED("Fastest Speed", "Speed"),
+    UNLOCKED_APPS("Unlocked Apps", "Apps"),
+    RECENT("Recently Tested", "Recent")
+}
+
+@Serializable
+enum class ProxySortMode(val label: String, val shortLabel: String) {
+    SMART("Smart Verified", "Smart"),
+    PING("Lowest Ping", "Ping"),
+    SPEED("Fastest Speed", "Speed"),
+    UNLOCKED_APPS("Unlocked Apps", "Apps"),
+    RECENT("Recently Tested", "Recent"),
+    TWO_FACTOR("Combined 2-Factor", "2-Factor")
+}
+
+@Serializable
+enum class TwoFactorCombineMethod(val label: String, val description: String) {
+    WEIGHTED_SCORE("Weighted Score (65% / 35%)", "Balanced normalized score across both factors"),
+    TIERED_TIE_BREAK("Primary Bucket + 2nd Tie-Break", "Groups primary factor first, breaks ties by 2nd factor")
+}
+
+@Serializable
+data class ProxySortConfig(
+    val mode: ProxySortMode = ProxySortMode.SMART,
+    val primaryFactor: ProxySortFactor = ProxySortFactor.PING,
+    val secondaryFactor: ProxySortFactor = ProxySortFactor.SPEED,
+    val combineMethod: TwoFactorCombineMethod = TwoFactorCombineMethod.WEIGHTED_SCORE,
+    val pinFavorites: Boolean = true,
+    val descending: Boolean = false
+)
+

@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">MariaRay</string>
+    <string name="nav_home">主页</string>
+    <string name="nav_proxies">节点</string>
+    <string name="nav_discover">发现</string>
+    <string name="nav_settings">设置</string>
+    <string name="tap_to_connect">点击自动连接</string>
+    <string name="tap_to_stop">点击断开</string>
+    <string name="scanning_network">正在扫描验证</string>
+    <string name="connected_label">安全隧道已启用</string>
+    <string name="hint_input">订阅链接 / base64 / 节点配置 (vless://, hy2://, ...)</string>
+    <string name="hint_search">搜索关键词（留空则自动多源搜索）</string>
+</resources>

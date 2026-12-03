@@ -11,9 +11,13 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.mariaray.app.data.model.ChameleonSkin
 import com.mariaray.app.data.model.DesyncMode
+import com.mariaray.app.data.model.ProxySortConfig
 import com.mariaray.app.data.model.RoutingMode
+import com.mariaray.app.ui.i18n.AppLanguage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "mariaray_prefs")
 
@@ -45,7 +49,9 @@ data class UserSettings(
     val pinnedDesyncMode: DesyncMode? = null,
     val bridgePort: Int = 5858,
     val autoRefreshProxies: Boolean = false,
-    val autoRefreshIntervalMinutes: Int = 5
+    val autoRefreshIntervalMinutes: Int = 5,
+    val proxySortConfig: ProxySortConfig = ProxySortConfig(),
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -78,6 +84,8 @@ class UserPreferencesRepository(private val context: Context) {
         val BRIDGE_PORT = intPreferencesKey("bridge_port")
         val AUTO_REFRESH_PROXIES = booleanPreferencesKey("auto_refresh_proxies")
         val AUTO_REFRESH_INTERVAL_MIN = intPreferencesKey("auto_refresh_interval_min")
+        val PROXY_SORT_CONFIG = stringPreferencesKey("proxy_sort_config")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { p ->
@@ -115,7 +123,13 @@ class UserPreferencesRepository(private val context: Context) {
             },
             bridgePort = p[Keys.BRIDGE_PORT] ?: 5858,
             autoRefreshProxies = p[Keys.AUTO_REFRESH_PROXIES] ?: false,
-            autoRefreshIntervalMinutes = (p[Keys.AUTO_REFRESH_INTERVAL_MIN] ?: 5).coerceIn(3, 30)
+            autoRefreshIntervalMinutes = (p[Keys.AUTO_REFRESH_INTERVAL_MIN] ?: 5).coerceIn(3, 30),
+            proxySortConfig = p[Keys.PROXY_SORT_CONFIG]?.let { raw ->
+                runCatching { Json.decodeFromString<ProxySortConfig>(raw) }.getOrNull()
+            } ?: ProxySortConfig(),
+            appLanguage = p[Keys.APP_LANGUAGE]?.let { code ->
+                AppLanguage.entries.firstOrNull { it.code == code || it.name == code }
+            } ?: AppLanguage.SYSTEM
         )
     }
 
@@ -217,5 +231,13 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAutoRefreshIntervalMinutes(minutes: Int) {
         context.dataStore.edit { it[Keys.AUTO_REFRESH_INTERVAL_MIN] = minutes.coerceIn(3, 30) }
+    }
+
+    suspend fun setProxySortConfig(config: ProxySortConfig) {
+        context.dataStore.edit { it[Keys.PROXY_SORT_CONFIG] = Json.encodeToString(config) }
+    }
+
+    suspend fun setAppLanguage(language: AppLanguage) {
+        context.dataStore.edit { it[Keys.APP_LANGUAGE] = language.code }
     }
 }

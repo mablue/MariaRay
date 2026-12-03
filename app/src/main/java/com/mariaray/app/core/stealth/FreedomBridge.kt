@@ -16,6 +16,8 @@ import java.net.Socket
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -40,6 +42,29 @@ class FreedomBridgeServer(
     val isRunning: Boolean
         get() = running.get() && serverSocket?.isClosed == false
 
+    private fun safeExecute(onReject: (() -> Unit)? = null, task: () -> Unit): Boolean {
+        if (!running.get() || executor.isShutdown) {
+            onReject?.invoke()
+            return false
+        }
+        return try {
+            executor.execute(task)
+            true
+        } catch (_: RejectedExecutionException) {
+            onReject?.invoke()
+            false
+        }
+    }
+
+    private fun safeSubmit(task: () -> Unit): Future<*>? {
+        if (!running.get() || executor.isShutdown) return null
+        return try {
+            executor.submit(task)
+        } catch (_: RejectedExecutionException) {
+            null
+        }
+    }
+
     fun start(preferredPort: Int = 5858): Int {
         if (isRunning) return boundPort
         val ss = runCatching {
@@ -58,11 +83,18 @@ class FreedomBridgeServer(
         running.set(true)
         CrashAndLogStore.recordEvent("BRIDGE_SRV", "Freedom Bridge active on 0.0.0.0:$boundPort")
 
-        executor.execute {
+        safeExecute {
             while (running.get() && !ss.isClosed) {
                 val sock = runCatching { ss.accept() }.getOrNull() ?: break
+                if (!running.get() || executor.isShutdown) {
+                    runCatching { sock.close() }
+                    break
+                }
                 activeSockets.add(sock)
-                executor.execute { handleClient(sock) }
+                safeExecute(onReject = {
+                    activeSockets.remove(sock)
+                    runCatching { sock.close() }
+                }) { handleClient(sock) }
             }
         }
         return boundPort
@@ -109,7 +141,7 @@ class FreedomBridgeServer(
             val upOut = up.getOutputStream()
 
             // Upstream -> Peer (PolyMorph encoded)
-            val downTask = executor.submit {
+            val downTask = safeSubmit {
                 val buf = ByteArray(12 * 1024)
                 while (running.get()) {
                     val r = runCatching { upIn.read(buf) }.getOrDefault(-1)
@@ -146,7 +178,7 @@ class FreedomBridgeServer(
                     else -> Unit
                 }
             }
-            runCatching { downTask.get() }
+            runCatching { downTask?.get() }
         } catch (_: Exception) {
         } finally {
             activeSockets.remove(clientSock)
@@ -185,16 +217,46 @@ class FreedomBridgeTunnelClient(
     var localSocksPort: Int = 0
         private set
 
+    private fun safeExecute(onReject: (() -> Unit)? = null, task: () -> Unit): Boolean {
+        if (!running.get() || executor.isShutdown) {
+            onReject?.invoke()
+            return false
+        }
+        return try {
+            executor.execute(task)
+            true
+        } catch (_: RejectedExecutionException) {
+            onReject?.invoke()
+            false
+        }
+    }
+
+    private fun safeSubmit(task: () -> Unit): Future<*>? {
+        if (!running.get() || executor.isShutdown) return null
+        return try {
+            executor.submit(task)
+        } catch (_: RejectedExecutionException) {
+            null
+        }
+    }
+
     fun start(): Int {
         if (running.getAndSet(true)) return localSocksPort
         val ss = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
         serverSocket = ss
         localSocksPort = ss.localPort
-        executor.execute {
+        safeExecute {
             while (running.get() && !ss.isClosed) {
                 val sock = runCatching { ss.accept() }.getOrNull() ?: break
+                if (!running.get() || executor.isShutdown) {
+                    runCatching { sock.close() }
+                    break
+                }
                 activeSockets.add(sock)
-                executor.execute { handleSocksClient(sock) }
+                safeExecute(onReject = {
+                    activeSockets.remove(sock)
+                    runCatching { sock.close() }
+                }) { handleSocksClient(sock) }
             }
         }
         return localSocksPort
@@ -292,7 +354,7 @@ class FreedomBridgeTunnelClient(
             lout.flush()
 
             val writeLock = Any()
-            val upTask = executor.submit {
+            val upTask = safeSubmit {
                 val buf = ByteArray(12 * 1024)
                 while (running.get()) {
                     val r = runCatching { lin.read(buf) }.getOrDefault(-1)
@@ -333,7 +395,7 @@ class FreedomBridgeTunnelClient(
                     else -> Unit
                 }
             }
-            runCatching { upTask.get() }
+            runCatching { upTask?.get() }
         } catch (_: Exception) {
         } finally {
             activeSockets.remove(local)
@@ -357,7 +419,7 @@ class FreedomBridgeTunnelClient(
         )
         lout.flush()
 
-        val udpLoop = executor.submit {
+        val udpLoop = safeSubmit {
             val buf = ByteArray(4096)
             while (running.get() && !udpSock.isClosed && !localTcp.isClosed) {
                 val pkt = DatagramPacket(buf, buf.size)
@@ -365,7 +427,7 @@ class FreedomBridgeTunnelClient(
                 if (!ok) break
                 val data = pkt.data.copyOf(pkt.length)
                 val clientAddr = pkt.socketAddress
-                executor.execute {
+                safeExecute {
                     forwardSocksUdpDnsDatagram(udpSock, clientAddr, data)
                 }
             }
@@ -378,7 +440,7 @@ class FreedomBridgeTunnelClient(
         } catch (_: Exception) {
         } finally {
             runCatching { udpSock.close() }
-            runCatching { udpLoop.cancel(true) }
+            runCatching { udpLoop?.cancel(true) }
         }
     }
 

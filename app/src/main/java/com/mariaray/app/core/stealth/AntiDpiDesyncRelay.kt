@@ -12,6 +12,8 @@ import java.net.Socket
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -41,17 +43,53 @@ class AntiDpiDesyncRelay(
     var localPort: Int = 0
         private set
 
+    private fun safeExecute(onReject: (() -> Unit)? = null, task: () -> Unit): Boolean {
+        if (!running.get() || executor.isShutdown) {
+            onReject?.invoke()
+            return false
+        }
+        return try {
+            executor.execute(task)
+            true
+        } catch (_: RejectedExecutionException) {
+            onReject?.invoke()
+            false
+        }
+    }
+
+    private fun safeSubmit(task: () -> Unit): Future<*>? {
+        if (!running.get() || executor.isShutdown) return null
+        return try {
+            executor.submit(task)
+        } catch (_: RejectedExecutionException) {
+            null
+        }
+    }
+
     fun start(): Int {
         if (running.getAndSet(true)) return localPort
         val ss = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
         serverSocket = ss
         localPort = ss.localPort
-        executor.execute {
+        val started = safeExecute {
             while (running.get() && !ss.isClosed) {
                 val client = runCatching { ss.accept() }.getOrNull() ?: break
+                if (!running.get() || executor.isShutdown) {
+                    runCatching { client.close() }
+                    break
+                }
                 activeSockets.add(client)
-                executor.execute { handleRelayPair(client) }
+                safeExecute(onReject = {
+                    activeSockets.remove(client)
+                    runCatching { client.close() }
+                }) {
+                    handleRelayPair(client)
+                }
             }
+        }
+        if (!started) {
+            runCatching { ss.close() }
+            running.set(false)
         }
         return localPort
     }
@@ -59,6 +97,7 @@ class AntiDpiDesyncRelay(
     private fun handleRelayPair(client: Socket) {
         var upstream: Socket? = null
         try {
+            if (!running.get() || executor.isShutdown) return
             client.tcpNoDelay = true
             client.soTimeout = 30_000
 
@@ -76,9 +115,9 @@ class AntiDpiDesyncRelay(
             val upOut = remote.getOutputStream()
 
             // Pump upstream -> client on worker thread
-            val downFuture = executor.submit {
+            val downFuture = safeSubmit {
                 pumpStream(upIn, clientOut)
-            }
+            } ?: return
 
             // First-flight client -> upstream with Anti-DPI Desync
             val firstBuf = ByteArray(16 * 1024)

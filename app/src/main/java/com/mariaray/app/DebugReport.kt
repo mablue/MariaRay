@@ -11,6 +11,9 @@ import com.mariaray.app.data.local.MariaDatabase
 import com.mariaray.app.data.local.UserPreferencesRepository
 import com.mariaray.app.data.model.SanctionedService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -114,13 +117,17 @@ object DebugReport {
             val ipCf = runCatching { InetAddress.getByName("cp.cloudflare.com").hostAddress }.getOrDefault("err")
             val ipGh = runCatching { InetAddress.getByName("api.github.com").hostAddress }.getOrDefault("err")
             val endpoints = listOf("1.1.1.1", "www.gstatic.com", "api.github.com", "cp.cloudflare.com")
-            val results = endpoints.map { host ->
-                val t0 = System.currentTimeMillis()
-                val ok = runCatching {
-                    Socket().use { it.connect(InetSocketAddress(host, 443), 2500) }
-                }.isSuccess
-                val ms = System.currentTimeMillis() - t0
-                if (ok) "$host=${ms}ms" else "$host=TIMEOUT"
+            val results = coroutineScope {
+                endpoints.map { host ->
+                    async(Dispatchers.IO) {
+                        val t0 = System.currentTimeMillis()
+                        val ok = runCatching {
+                            Socket().use { it.connect(InetSocketAddress(host, 443), 2500) }
+                        }.isSuccess
+                        val ms = System.currentTimeMillis() - t0
+                        if (ok) "$host=${ms}ms" else "$host=TIMEOUT"
+                    }
+                }.awaitAll()
             }
             val anyReachable = results.any { !it.endsWith("TIMEOUT") }
             require(anyReachable) { "All TCP:443 endpoints timed out: ${results.joinToString()}" }
@@ -129,16 +136,22 @@ object DebugReport {
 
         out += test("Anti-DPI Direct HTTP Probes") {
             val c = OkHttpClient.Builder()
-                .connectTimeout(4, TimeUnit.SECONDS).readTimeout(4, TimeUnit.SECONDS).build()
-            val sb = StringBuilder()
-            for ((url, expected) in Probes.HTTP) {
-                val code = try {
-                    c.newCall(Request.Builder().url(url).build()).execute().use { it.code }
-                } catch (_: Exception) { 0 }
-                val ok = code == expected || code in 200..299
-                sb.append(if (ok) "[OK] " else "[--] ").append("$code  $url").append('\n')
+                .connectTimeout(3, TimeUnit.SECONDS)
+                .readTimeout(3, TimeUnit.SECONDS)
+                .callTimeout(4, TimeUnit.SECONDS)
+                .build()
+            val lines = coroutineScope {
+                Probes.HTTP.map { (url, expected) ->
+                    async(Dispatchers.IO) {
+                        val code = try {
+                            c.newCall(Request.Builder().url(url).build()).execute().use { it.code }
+                        } catch (_: Exception) { 0 }
+                        val ok = code == expected || code in 200..299
+                        "${if (ok) "[OK] " else "[--] "}$code  $url"
+                    }
+                }.awaitAll()
             }
-            sb.toString().trimEnd()
+            lines.joinToString("\n")
         }
 
         // 7. Search Process Self-Test (GitHub + DuckDuckGo + Telegram)
@@ -160,17 +173,24 @@ object DebugReport {
             "body=${body.length}B, extractedUris=${configs.size}"
         }
 
-        // 9. Sanctioned & Censored Services Direct Baseline Check
+        // 9. Sanctioned & Censored Services Direct Baseline Check (concurrent so 4s ceiling holds)
         out += test("Sanctioned & Social Services Baseline") {
             val c = OkHttpClient.Builder()
-                .connectTimeout(4, TimeUnit.SECONDS).readTimeout(4, TimeUnit.SECONDS).build()
-            val summary = SanctionedService.entries.take(6).joinToString(" | ") { svc ->
-                val code = try {
-                    c.newCall(Request.Builder().url(svc.probeUrl).build()).execute().use { it.code }
-                } catch (_: Exception) { 0 }
-                "${svc.shortBadge}=$code"
+                .connectTimeout(3, TimeUnit.SECONDS)
+                .readTimeout(3, TimeUnit.SECONDS)
+                .callTimeout(4, TimeUnit.SECONDS)
+                .build()
+            val results = coroutineScope {
+                SanctionedService.entries.take(7).map { svc ->
+                    async(Dispatchers.IO) {
+                        val code = try {
+                            c.newCall(Request.Builder().url(svc.probeUrl).build()).execute().use { it.code }
+                        } catch (_: Exception) { 0 }
+                        "${svc.shortBadge}=$code"
+                    }
+                }.awaitAll()
             }
-            summary
+            results.joinToString(" | ")
         }
 
         // 10. P2P Intranet Nostr Crypto, AES-256-GCM Room & BT Beacon Self-Test
@@ -246,13 +266,20 @@ object DebugReport {
 
         // 14. Anti-DPI SNI Splitter, Stealth Beacon & Auto-Evolve Bandit
         out += test("Anti-DPI Desync Shield & Auto-Evolve") {
+            val testExec = java.util.concurrent.Executors.newSingleThreadExecutor()
             val ss = java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
             val received = java.io.ByteArrayOutputStream()
-            val srvFuture = java.util.concurrent.Executors.newSingleThreadExecutor().submit {
+            val samplePayload = ByteArray(64).apply {
+                this[0] = 0x16; this[1] = 0x03; this[2] = 0x01; this[5] = 0x01
+                for (i in 6 until 64) this[i] = (i and 0x7F).toByte()
+            }
+            val srvFuture = testExec.submit {
                 ss.use { server ->
+                    server.soTimeout = 6000
                     server.accept().use { s ->
+                        s.soTimeout = 6000
                         val b = ByteArray(1024)
-                        while (true) {
+                        while (received.size() < samplePayload.size) {
                             val r = s.getInputStream().read(b)
                             if (r <= 0) break
                             received.write(b, 0, r)
@@ -267,18 +294,22 @@ object DebugReport {
                 splitOffsetBytes = 2,
                 jitterMs = 2
             )
-            val localP = relay.start()
-            val samplePayload = ByteArray(64).apply {
-                this[0] = 0x16; this[1] = 0x03; this[2] = 0x01; this[5] = 0x01
-                for (i in 6 until 64) this[i] = (i and 0x7F).toByte()
+            try {
+                val localP = relay.start()
+                Socket("127.0.0.1", localP).use { sock ->
+                    sock.getOutputStream().write(samplePayload)
+                    sock.getOutputStream().flush()
+                }
+                // Wait for full desync-fragmented delivery BEFORE tearing down the relay
+                srvFuture.get(6, TimeUnit.SECONDS)
+                require(received.toByteArray().contentEquals(samplePayload)) {
+                    "Desync loopback mismatch: got ${received.size()}B"
+                }
+            } finally {
+                relay.close()
+                runCatching { ss.close() }
+                testExec.shutdownNow()
             }
-            Socket("127.0.0.1", localP).use { sock ->
-                sock.getOutputStream().write(samplePayload)
-                sock.getOutputStream().flush()
-            }
-            relay.close()
-            srvFuture.get(3, TimeUnit.SECONDS)
-            require(received.toByteArray().contentEquals(samplePayload)) { "Desync loopback mismatch" }
 
             val ev = com.mariaray.app.core.stealth.AutoEvolveManager(context)
             val isp = ev.detectCurrentIspKey()

@@ -52,6 +52,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.mariaray.app.core.diagnostics.DiagnosticsSummary
 import com.mariaray.app.data.model.PipelineProgress
+import com.mariaray.app.ui.i18n.S
 import com.mariaray.app.ui.theme.JetBrainsMonoFamily
 import com.mariaray.app.ui.theme.MariaColors
 import kotlinx.coroutines.delay
@@ -77,6 +78,8 @@ fun LiveDebugDialog(
             tick++
         }
     }
+
+    val str = S
 
     val liveText = remember(tick, progress, diagSummary, isRunningSelfTest) {
         buildLiveBrief()
@@ -108,19 +111,19 @@ fun LiveDebugDialog(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Rounded.BugReport,
-                            contentDescription = "Live Debug",
+                            contentDescription = str.liveDebug,
                             tint = MariaColors.LuminousCyan,
                             modifier = Modifier.size(22.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = "Live Debug & Next-Version Brief",
+                                text = str.liveDebugTitle,
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = MariaColors.InkPrimary
                             )
                             Text(
-                                text = "Auto-refreshing every 1s • Stage: ${progress.stage.label}",
+                                text = String.format(str.liveDebugSubtitleFmt, str.stageLabel(progress.stage)),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MariaColors.EmeraldSignal
                             )
@@ -132,7 +135,7 @@ fun LiveDebugDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close live debug",
+                            contentDescription = str.close,
                             tint = MariaColors.InkSecondary
                         )
                     }
@@ -147,10 +150,10 @@ fun LiveDebugDialog(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    DebugBadge("Crashes: ${diagSummary.crashCount}", if (diagSummary.crashCount > 0) MariaColors.CoralError else MariaColors.EmeraldSignal)
-                    DebugBadge("Search Events: ${diagSummary.searchEventCount}", MariaColors.LuminousCyan)
-                    DebugBadge("Logs: ${diagSummary.logLineCount}", MariaColors.ElectricViolet)
-                    DebugBadge("Saved: ${diagSummary.savedReportCount}", MariaColors.InkSecondary)
+                    DebugBadge("${str.crashesLabel}: ${diagSummary.crashCount}", if (diagSummary.crashCount > 0) MariaColors.CoralError else MariaColors.EmeraldSignal)
+                    DebugBadge("${str.searchEventsLabel}: ${diagSummary.searchEventCount}", MariaColors.LuminousCyan)
+                    DebugBadge("${str.totalLogsLabel}: ${diagSummary.logLineCount}", MariaColors.ElectricViolet)
+                    DebugBadge("${str.savedFilesLabel}: ${diagSummary.savedReportCount}", MariaColors.InkSecondary)
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -197,7 +200,7 @@ fun LiveDebugDialog(
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                         Spacer(Modifier.width(4.dp))
-                        Text("Self-Test")
+                        Text(str.selfTest)
                     }
 
                     Button(
@@ -207,7 +210,7 @@ fun LiveDebugDialog(
                     ) {
                         Icon(Icons.Rounded.Save, contentDescription = null, tint = MariaColors.ObsidianBg, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Save", color = MariaColors.ObsidianBg)
+                        Text(str.save, color = MariaColors.ObsidianBg)
                     }
 
                     OutlinedButton(
@@ -216,7 +219,7 @@ fun LiveDebugDialog(
                     ) {
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Share", color = MariaColors.InkPrimary)
+                        Text(str.share, color = MariaColors.InkPrimary)
                     }
 
                     OutlinedButton(
@@ -225,7 +228,7 @@ fun LiveDebugDialog(
                     ) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Copy", color = MariaColors.InkPrimary)
+                        Text(str.copy, color = MariaColors.InkPrimary)
                     }
 
                     OutlinedButton(
@@ -234,7 +237,7 @@ fun LiveDebugDialog(
                     ) {
                         Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = MariaColors.CoralError, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Clear", color = MariaColors.CoralError)
+                        Text(str.clear, color = MariaColors.CoralError)
                     }
                 }
             }

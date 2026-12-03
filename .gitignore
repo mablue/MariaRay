@@ -1,7 +1,10 @@
 .gradle/
+.kotlin/
 build/
+dist-release/
 local.properties
 .idea/
 *.iml
+*.hprof
 app/build/
 app/src/main/jniLibs/
