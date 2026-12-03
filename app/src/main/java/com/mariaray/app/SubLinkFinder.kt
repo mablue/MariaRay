@@ -1,5 +1,6 @@
 package com.mariaray.app
 
+import com.mariaray.app.core.diagnostics.CrashAndLogStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -41,7 +42,7 @@ object SubLinkFinder {
     suspend fun search(customQuery: String): List<SubLinkResult> = coroutineScope {
         val ghQueries = if (customQuery.isBlank()) defaultGithubQueries else listOf(customQuery)
         val ddgQueries = if (customQuery.isBlank()) defaultDdgQueries
-                         else listOf("$customQuery vmess vless")
+        else listOf("$customQuery vmess vless")
 
         val ghDeferred = ghQueries.map { async(Dispatchers.IO) { searchGithub(it) } }
         val ddgDeferred = ddgQueries.map { async(Dispatchers.IO) { searchDDG(it) } }
@@ -49,10 +50,13 @@ object SubLinkFinder {
         val gh = ghDeferred.flatMap { it.await() }
         val dd = ddgDeferred.flatMap { it.await() }
 
-        (gh + dd).distinctBy { it.url }
+        val merged = (gh + dd).distinctBy { it.url }
+        CrashAndLogStore.recordSearch("ALL", customQuery, "COMPLETE", merged.size, 0L, "gh=${gh.size}, ddg=${dd.size}")
+        merged
     }
 
     private fun searchGithub(query: String): List<SubLinkResult> {
+        val t0 = System.currentTimeMillis()
         val q = URLEncoder.encode(query, "UTF-8")
         val url = "https://api.github.com/search/repositories?q=$q&sort=stars&per_page=15"
         val req = Request.Builder().url(url)
@@ -61,10 +65,14 @@ object SubLinkFinder {
             .build()
         return try {
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return emptyList()
+                val elapsed = System.currentTimeMillis() - t0
+                if (!resp.isSuccessful) {
+                    CrashAndLogStore.recordSearch("GitHub", query, "HTTP_${resp.code}", 0, elapsed)
+                    return emptyList()
+                }
                 val body = resp.body?.string() ?: return emptyList()
                 val items = JSONObject(body).optJSONArray("items") ?: return emptyList()
-                (0 until items.length()).mapNotNull { i ->
+                val out = (0 until items.length()).mapNotNull { i ->
                     val o = items.getJSONObject(i)
                     val fullName = o.optString("full_name", "")
                     val htmlUrl = o.optString("html_url", "")
@@ -73,11 +81,17 @@ object SubLinkFinder {
                     if (htmlUrl.isBlank()) null
                     else SubLinkResult(htmlUrl, fullName.ifBlank { htmlUrl }, "gh", desc, stars)
                 }
+                CrashAndLogStore.recordSearch("GitHub", query, "OK", out.size, elapsed)
+                out
             }
-        } catch (_: Exception) { emptyList() }
+        } catch (e: Exception) {
+            CrashAndLogStore.recordSearch("GitHub", query, "ERR", 0, System.currentTimeMillis() - t0, e.message.orEmpty())
+            emptyList()
+        }
     }
 
     private fun searchDDG(query: String): List<SubLinkResult> {
+        val t0 = System.currentTimeMillis()
         val q = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
         val url = "https://html.duckduckgo.com/html/?q=$q"
         val req = Request.Builder().url(url)
@@ -85,14 +99,18 @@ object SubLinkFinder {
             .build()
         return try {
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return emptyList()
+                val elapsed = System.currentTimeMillis() - t0
+                if (!resp.isSuccessful) {
+                    CrashAndLogStore.recordSearch("DDG", query, "HTTP_${resp.code}", 0, elapsed)
+                    return emptyList()
+                }
                 val body = resp.body?.string() ?: return emptyList()
                 val regex = Regex(
                     """<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
                     RegexOption.DOT_MATCHES_ALL
                 )
-                regex.findAll(body).mapNotNull { m ->
-                    var raw = m.groupValues[1].trim()
+                val out = regex.findAll(body).mapNotNull { m ->
+                    val raw = m.groupValues[1].trim()
                     val title = m.groupValues[2].replace(Regex("<[^>]+>"), "").trim()
                     val real = when {
                         raw.startsWith("//duckduckgo.com/l/") && raw.contains("uddg=") -> {
@@ -107,7 +125,12 @@ object SubLinkFinder {
                     if (real == null) null
                     else SubLinkResult(real, title.ifBlank { real }, "ddg", "")
                 }.toList()
+                CrashAndLogStore.recordSearch("DDG", query, "OK", out.size, elapsed)
+                out
             }
-        } catch (_: Exception) { emptyList() }
+        } catch (e: Exception) {
+            CrashAndLogStore.recordSearch("DDG", query, "ERR", 0, System.currentTimeMillis() - t0, e.message.orEmpty())
+            emptyList()
+        }
     }
 }

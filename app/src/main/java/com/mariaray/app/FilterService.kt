@@ -71,7 +71,7 @@ class FilterService : Service() {
         ) else null
 
         val b = NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_shield)
             .setContentTitle("MariaRay")
             .setContentText(text)
             .setOngoing(true)

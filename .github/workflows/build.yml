@@ -1,4 +1,4 @@
-name: Build APK
+name: Build MariaRay Multi-Variant Releases
 
 on:
   push:
@@ -7,6 +7,10 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      XRAY_VERSION: v25.4.30
+      SINGBOX_VERSION: 1.11.4
+
     steps:
       - uses: actions/checkout@v4
 
@@ -15,7 +19,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # ---------- Cache Android SDK packages ----------
       - name: Cache Android SDK
         id: cache-sdk
         uses: actions/cache@v4
@@ -31,67 +34,98 @@ jobs:
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-
           if [ -d "$SDK/platforms/android-34" ] && [ -d "$SDK/build-tools/34.0.0" ]; then
-            echo "[+] SDK packages present — skipping install."
             exit 0
           fi
-
-          echo "[*] Installing SDK packages..."
-          CT=""
-          for d in "$SDK/cmdline-tools/latest/bin" "$SDK/cmdline-tools/16.0/bin" "$SDK/cmdline-tools/15.0/bin" "$SDK/tools/bin"; do
-            if [ -x "$d/sdkmanager" ]; then CT="$d"; break; fi
-          done
-          if [ -z "$CT" ]; then CT="$(dirname "$(find "$SDK" -name sdkmanager -type f 2>/dev/null | head -1)")"; fi
-          echo "$CT" >> "$GITHUB_PATH"
+          CT="$(dirname "$(find "$SDK" -name sdkmanager -type f 2>/dev/null | head -1)")"
           yes | "$CT/sdkmanager" --licenses >/dev/null 2>&1 || true
-          "$CT/sdkmanager" --install "platforms;android-34" "build-tools;34.0.0" "platform-tools" 2>&1 | tail -3
+          "$CT/sdkmanager" --install "platforms;android-34" "build-tools;34.0.0" "platform-tools" 2>&1 | tail -5
 
-      # ---------- Cache Xray binary ----------
-      - name: Cache Xray binary
-        id: cache-xray
+      - name: Cache Dual-Core Binaries (Xray + sing-box)
+        id: cache-cores
         uses: actions/cache@v4
         with:
-          path: app/src/main/jniLibs/arm64-v8a/libxray.so
-          key: xray-v25.4.30-arm64-v8a
+          path: app/src/main/jniLibs
+          key: dualcore-${{ env.XRAY_VERSION }}-${{ env.SINGBOX_VERSION }}-v1
 
-      - name: Download Xray-core (cache miss)
-        if: steps.cache-xray.outputs.cache-hit != 'true'
+      - name: Download Xray-core & sing-box for all ABIs
+        if: steps.cache-cores.outputs.cache-hit != 'true'
         run: |
           set -e
-          mkdir -p app/src/main/jniLibs/arm64-v8a
-          curl -fsSL -o /tmp/xray.zip \
-            https://github.com/XTLS/Xray-core/releases/download/v25.4.30/Xray-linux-arm64-v8a.zip
-          unzip -oq /tmp/xray.zip -d /tmp/xray
-          cp /tmp/xray/xray app/src/main/jniLibs/arm64-v8a/libxray.so
-          chmod +x app/src/main/jniLibs/arm64-v8a/libxray.so
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            mkdir -p "app/src/main/jniLibs/$abi"
+          done
 
-      - name: Verify keystore
+          # Xray-core per ABI
+          curl -fsSL -o /tmp/xray-arm64.zip "https://github.com/XTLS/Xray-core/releases/download/${{ env.XRAY_VERSION }}/Xray-linux-arm64-v8a.zip"
+          unzip -oq /tmp/xray-arm64.zip -d /tmp/x64 && cp /tmp/x64/xray app/src/main/jniLibs/arm64-v8a/libxray.so
+
+          curl -fsSL -o /tmp/xray-arm32.zip "https://github.com/XTLS/Xray-core/releases/download/${{ env.XRAY_VERSION }}/Xray-linux-arm32-v7a.zip"
+          unzip -oq /tmp/xray-arm32.zip -d /tmp/x32 && cp /tmp/x32/xray app/src/main/jniLibs/armeabi-v7a/libxray.so
+
+          curl -fsSL -o /tmp/xray-x64.zip "https://github.com/XTLS/Xray-core/releases/download/${{ env.XRAY_VERSION }}/Xray-linux-64.zip"
+          unzip -oq /tmp/xray-x64.zip -d /tmp/xx64 && cp /tmp/xx64/xray app/src/main/jniLibs/x86_64/libxray.so
+
+          # sing-box per ABI
+          SB_VER="${{ env.SINGBOX_VERSION }}"
+          curl -fsSL -o /tmp/sb-arm64.tar.gz "https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-android-arm64.tar.gz" || \
+            curl -fsSL -o /tmp/sb-arm64.tar.gz "https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-linux-arm64.tar.gz"
+          mkdir -p /tmp/sb64 && tar -xzf /tmp/sb-arm64.tar.gz -C /tmp/sb64
+          find /tmp/sb64 -name "sing-box" -type f -exec cp {} app/src/main/jniLibs/arm64-v8a/libsingbox.so \;
+
+          curl -fsSL -o /tmp/sb-arm32.tar.gz "https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-linux-armv7.tar.gz"
+          mkdir -p /tmp/sb32 && tar -xzf /tmp/sb-arm32.tar.gz -C /tmp/sb32
+          find /tmp/sb32 -name "sing-box" -type f -exec cp {} app/src/main/jniLibs/armeabi-v7a/libsingbox.so \;
+
+          curl -fsSL -o /tmp/sb-x64.tar.gz "https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-linux-amd64.tar.gz"
+          mkdir -p /tmp/sbx64 && tar -xzf /tmp/sb-x64.tar.gz -C /tmp/sbx64
+          find /tmp/sbx64 -name "sing-box" -type f -exec cp {} app/src/main/jniLibs/x86_64/libsingbox.so \;
+
+          chmod +x app/src/main/jniLibs/*/*.so
+
+      - name: Verify Keystores & Passwords File
         run: |
-          if [ ! -f app/mariaray.jks ]; then
-            echo "ERROR: app/mariaray.jks missing."
-            exit 1
-          fi
+          test -f signing/mariaray.jks
+          test -f signing/mariaray-market.jks
+          test -f signing/mariaray-play.jks
+          test -f signing/passwords.txt
 
-      # ---------- Cache ~/.android (AGP internal cache) ----------
-      - name: Cache ~/.android
-        uses: actions/cache@v4
-        with:
-          path: ~/.android
-          key: android-home-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-
-      # ---------- Cache Gradle (auto) ----------
-      - name: Gradle setup (caches ~/.gradle automatically)
+      - name: Gradle setup
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Build release APK
-        run: gradle :app:assembleRelease --no-daemon --build-cache --parallel --stacktrace
+      - name: Build Universal & Per-ABI APKs (Stable Release)
+        run: |
+          gradle :app:assembleRelease -PenableAbiSplits=true -PsigningProfile=stable --no-daemon --build-cache --parallel --stacktrace
 
-      - name: Upload APK
+      - name: Build Bazaar / Market Signed APKs & Bundle
+        run: |
+          mkdir -p dist/apk dist/aab dist/bin dist/market
+          cp app/build/outputs/apk/release/*-universal-release.apk dist/apk/MariaRay-universal-v1.${GITHUB_RUN_NUMBER:-1}.apk || true
+          cp app/build/outputs/apk/release/*-arm64-v8a-release.apk dist/apk/MariaRay-arm64-v8a-v1.${GITHUB_RUN_NUMBER:-1}.apk || true
+          cp app/build/outputs/apk/release/*-armeabi-v7a-release.apk dist/apk/MariaRay-armeabi-v7a-v1.${GITHUB_RUN_NUMBER:-1}.apk || true
+          cp app/build/outputs/apk/release/*-x86_64-release.apk dist/apk/MariaRay-x86_64-v1.${GITHUB_RUN_NUMBER:-1}.apk || true
+
+          # Build Market-signed APK & AAB (Cafe Bazaar / Myket)
+          gradle :app:assembleRelease :app:bundleRelease -PenableAbiSplits=false -PsigningProfile=market --no-daemon --build-cache --parallel --stacktrace
+          cp app/build/outputs/apk/release/*.apk dist/market/MariaRay-market-universal-v1.${GITHUB_RUN_NUMBER:-1}.apk
+          cp app/build/outputs/bundle/release/*.aab dist/aab/MariaRay-market-v1.${GITHUB_RUN_NUMBER:-1}.aab
+
+          # Build Play-signed AAB (Google Play)
+          gradle :app:bundleRelease -PenableAbiSplits=false -PsigningProfile=play --no-daemon --build-cache --parallel --stacktrace
+          cp app/build/outputs/bundle/release/*.aab dist/aab/MariaRay-play-v1.${GITHUB_RUN_NUMBER:-1}.aab
+
+          # Package .bin firmware/sideload binary distributions + DEX/universal binary archive
+          cp dist/market/MariaRay-market-universal-v1.${GITHUB_RUN_NUMBER:-1}.apk dist/bin/MariaRay-universal-v1.${GITHUB_RUN_NUMBER:-1}.bin
+          tar -czf dist/bin/MariaRay-dualcore-bins-v1.${GITHUB_RUN_NUMBER:-1}.bin -C app/src/main/jniLibs .
+          cp signing/passwords.txt dist/SIGNING_INFO.txt
+
+          (cd dist && find . -type f ! -name "SHA256SUMS.txt" -exec sha256sum {} + > SHA256SUMS.txt)
+
+      - name: Upload Multi-Variant Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: mariaray
-          path: app/build/outputs/apk/release/app-release.apk
+          name: mariaray-releases-v1.${{ github.run_number }}
+          path: dist/
           if-no-files-found: error

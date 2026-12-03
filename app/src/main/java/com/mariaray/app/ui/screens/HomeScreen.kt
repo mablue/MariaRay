@@ -1,0 +1,475 @@
+package com.mariaray.app.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.mariaray.app.core.engine.CoreCapabilities
+import com.mariaray.app.data.local.ProxyNodeEntity
+import com.mariaray.app.data.local.UserSettings
+import com.mariaray.app.data.model.ConnectionStage
+import com.mariaray.app.data.model.PipelineProgress
+import com.mariaray.app.data.model.RoutingMode
+import com.mariaray.app.ui.components.CircularConnectRing
+import com.mariaray.app.ui.components.ServiceReachabilityBadges
+import com.mariaray.app.ui.components.TrafficSparkline
+import com.mariaray.app.ui.theme.JetBrainsMonoFamily
+import com.mariaray.app.ui.theme.MariaColors
+
+@Composable
+fun HomeScreen(
+    progress: PipelineProgress,
+    settings: UserSettings,
+    activeNode: ProxyNodeEntity?,
+    verifiedCount: Int,
+    sourceCount: Int,
+    coreCaps: CoreCapabilities,
+    onMainActionClick: () -> Unit,
+    onRoutingModeChange: (RoutingMode) -> Unit,
+    onOpenProxies: () -> Unit,
+    onOpenDiscover: () -> Unit,
+    onOpenLiveDebug: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var showModeMenu by remember { mutableStateOf(false) }
+
+    val progressFraction = if (progress.total > 0) {
+        progress.current.toFloat() / progress.total.toFloat()
+    } else 0f
+
+    val isWorking = progress.stage in setOf(
+        ConnectionStage.HARVESTING,
+        ConnectionStage.STAGE_TCP,
+        ConnectionStage.STAGE_HTTP,
+        ConnectionStage.STAGE_SPEED,
+        ConnectionStage.STAGE_SERVICES,
+        ConnectionStage.CONNECTING
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        MariaColors.ObsidianBg,
+                        ColorTokens.topAtmosphere,
+                        MariaColors.ObsidianBg
+                    )
+                )
+            ),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 600.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Minimal Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MariaColors.ElectricViolet.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, MariaColors.ElectricViolet.copy(alpha = 0.45f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = "MariaRay Shield",
+                            tint = MariaColors.LuminousCyan,
+                            modifier = Modifier
+                                .padding(8.dp)
+                                .size(22.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "MariaRay",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MariaColors.InkPrimary
+                        )
+                        Text(
+                            text = if (coreCaps.hasAnyCore) "Dual-Core Ready" else "Pre-Flight Filter Mode",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MariaColors.InkSecondary
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onOpenLiveDebug,
+                        modifier = Modifier.testTag("home_live_debug_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BugReport,
+                            contentDescription = "Live Debug",
+                            tint = MariaColors.InkSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Box {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MariaColors.SurfaceElevated,
+                            border = BorderStroke(1.dp, MariaColors.BorderHairline),
+                            modifier = Modifier
+                                .testTag("routing_mode_pill")
+                                .clickable { showModeMenu = true }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Public,
+                                    contentDescription = "Routing mode",
+                                    tint = MariaColors.LuminousCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = settings.routingMode.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MariaColors.InkPrimary
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = showModeMenu,
+                            onDismissRequest = { showModeMenu = false },
+                            containerColor = MariaColors.SurfaceElevated
+                        ) {
+                            RoutingMode.entries.forEach { mode ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(mode.label, color = MariaColors.InkPrimary)
+                                            Text(
+                                                mode.subtitle,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MariaColors.InkSecondary
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        onRoutingModeChange(mode)
+                                        showModeMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(28.dp))
+
+            // Hero Hiddify-style 1-Tap Connect Ring
+            CircularConnectRing(
+                stage = progress.stage,
+                progressFraction = progressFraction,
+                onClick = onMainActionClick
+            )
+
+            Spacer(Modifier.height(18.dp))
+
+            // Single concise status line
+            Text(
+                text = progress.stage.label,
+                style = MaterialTheme.typography.headlineSmall,
+                color = when (progress.stage) {
+                    ConnectionStage.CONNECTED -> MariaColors.EmeraldSignal
+                    ConnectionStage.ERROR -> MariaColors.CoralError
+                    else -> MariaColors.InkPrimary
+                },
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = progress.message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MariaColors.InkSecondary,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
+
+            // Live multi-stage progress bar while filtering
+            AnimatedVisibility(visible = isWorking, enter = fadeIn(), exit = fadeOut()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 16.dp)
+                ) {
+                    if (progress.total > 0) {
+                        LinearProgressIndicator(
+                            progress = { progressFraction.coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp),
+                            color = MariaColors.LuminousCyan,
+                            trackColor = MariaColors.SurfaceElevated
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp),
+                            color = MariaColors.ElectricViolet,
+                            trackColor = MariaColors.SurfaceElevated
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Found ${progress.stageStats.harvested}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MariaColors.InkSecondary
+                        )
+                        Text(
+                            text = "TCP ${progress.stageStats.tcpPassed}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MariaColors.InkSecondary
+                        )
+                        Text(
+                            text = "HTTP ${progress.stageStats.httpPassed}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MariaColors.LuminousCyan
+                        )
+                        Text(
+                            text = "Fast ${progress.stageStats.speedPassed}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MariaColors.EmeraldSignal
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(22.dp))
+
+            // Active Connected Node + Service Reachability Badges + Live Sparkline
+            if (activeNode != null && progress.stage == ConnectionStage.CONNECTED) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MariaColors.SurfaceNavy,
+                    border = BorderStroke(1.dp, MariaColors.EmeraldSignal.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = activeNode.remark,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MariaColors.InkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${activeNode.protocol} • ${activeNode.host}:${activeNode.port} • ${activeNode.pingMs}ms",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MariaColors.InkSecondary
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MariaColors.ElectricViolet.copy(alpha = 0.2f)
+                            ) {
+                                Text(
+                                    text = activeNode.coreEnum().label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MariaColors.LuminousCyan,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+                        TrafficSparkline(
+                            samplesKbps = progress.speedHistoryKbps,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Rounded.ArrowDownward,
+                                    contentDescription = "Download speed",
+                                    tint = MariaColors.LuminousCyan,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = formatRate(progress.downloadBps),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                    color = MariaColors.InkPrimary
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Rounded.ArrowUpward,
+                                    contentDescription = "Upload speed",
+                                    tint = MariaColors.ElectricViolet,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = formatRate(progress.uploadBps),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                    color = MariaColors.InkPrimary
+                                )
+                            }
+                        }
+
+                        val svcMap = activeNode.serviceMap()
+                        if (svcMap.isNotEmpty()) {
+                            Spacer(Modifier.height(12.dp))
+                            ServiceReachabilityBadges(serviceMap = svcMap)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+
+            // Simple quick-glance summary cards for beginners to jump into Proxies or Sources
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MariaColors.SurfaceNavy,
+                    border = BorderStroke(1.dp, MariaColors.BorderHairline),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("home_proxies_card")
+                        .clickable(onClick = onOpenProxies)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "$verifiedCount",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MariaColors.LuminousCyan
+                        )
+                        Text(
+                            text = "Verified Nodes",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MariaColors.InkSecondary
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MariaColors.SurfaceNavy,
+                    border = BorderStroke(1.dp, MariaColors.BorderHairline),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("home_discover_card")
+                        .clickable(onClick = onOpenDiscover)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = "$sourceCount",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MariaColors.ElectricViolet
+                            )
+                            Text(
+                                text = "Auto Sources",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MariaColors.InkSecondary
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "Manage sources",
+                            tint = MariaColors.InkMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private object ColorTokens {
+    val topAtmosphere = androidx.compose.ui.graphics.Color(0xFF0E1428)
+}
+
+private fun formatRate(bytesPerSec: Long): String {
+    val kb = bytesPerSec / 1024.0
+    return if (kb >= 1024.0) String.format("%.1f MB/s", kb / 1024.0)
+    else String.format("%.0f KB/s", kb)
+}

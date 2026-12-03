@@ -1,0 +1,497 @@
+package com.mariaray.app.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.mariaray.app.SubLinkResult
+import com.mariaray.app.core.github.DeviceCodeInfo
+import com.mariaray.app.data.local.SubscriptionSourceEntity
+import com.mariaray.app.data.local.UserSettings
+import com.mariaray.app.ui.components.QrCodeDialog
+import com.mariaray.app.ui.theme.JetBrainsMonoFamily
+import com.mariaray.app.ui.theme.MariaColors
+
+@Composable
+fun DiscoverSubScreen(
+    settings: UserSettings,
+    sources: List<SubscriptionSourceEntity>,
+    searchResults: List<SubLinkResult>,
+    isSearching: Boolean,
+    deviceCode: DeviceCodeInfo?,
+    ghStatus: String,
+    verifiedCount: Int,
+    onImportInput: (String) -> Unit,
+    onRunSearch: (String) -> Unit,
+    onAddSource: (String, String, String) -> Unit,
+    onToggleSource: (String, Boolean) -> Unit,
+    onDeleteSource: (String) -> Unit,
+    onStartDeviceFlow: (String) -> Unit,
+    onConnectPat: (String) -> Unit,
+    onDisconnectGitHub: () -> Unit,
+    onPublishGist: (Boolean) -> Unit,
+    onPublishRepo: (String, String, String, Boolean) -> Unit,
+    onCopy: (String, String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var rawInput by remember(settings.customInput) { mutableStateOf(settings.customInput) }
+    var searchQuery by remember { mutableStateOf("") }
+    var clientIdInput by remember(settings.githubClientId) { mutableStateOf(settings.githubClientId) }
+    var patInput by remember { mutableStateOf("") }
+    var encodeBase64 by remember { mutableStateOf(true) }
+    var repoOwner by remember(settings.githubUser) { mutableStateOf(settings.githubUser) }
+    var repoName by remember { mutableStateOf("mariaray-sub") }
+    var repoPath by remember { mutableStateOf("sub.txt") }
+    var showQrForUrl by remember { mutableStateOf<String?>(null) }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MariaColors.ObsidianBg),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Discover & GitHub Sub",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MariaColors.InkPrimary
+            )
+
+            // 1. Multi-Source Advanced Search
+            SectionCard(title = "Advanced Multi-Source Search (GitHub, DDG, Telegram)") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Query or Telegram channel (blank = defaults)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("discover_search_input")
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { onRunSearch(searchQuery) },
+                        enabled = !isSearching,
+                        colors = ButtonDefaults.buttonColors(containerColor = MariaColors.ElectricViolet),
+                        modifier = Modifier.testTag("discover_search_button")
+                    ) {
+                        if (isSearching) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.Search, contentDescription = "Search sources")
+                        }
+                    }
+                }
+
+                if (searchResults.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    searchResults.take(12).forEach { r ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MariaColors.SurfaceElevated,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "[${r.source}] ${r.title}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MariaColors.InkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = r.url,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MariaColors.InkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        onAddSource(r.url, r.title, r.source.uppercase())
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "Add source",
+                                        tint = MariaColors.LuminousCyan
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Direct Paste / Import Configs or Sub URLs
+            SectionCard(title = "Import Configs, Base64, or Subscription URL") {
+                OutlinedTextField(
+                    value = rawInput,
+                    onValueChange = { rawInput = it },
+                    placeholder = { Text("Paste vless://, hy2://, tuic://, vmess://, ss://, wg://, or https://...") },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("import_input")
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onImportInput(rawInput) },
+                        colors = ButtonDefaults.buttonColors(containerColor = MariaColors.LuminousCyan),
+                        modifier = Modifier.testTag("import_save_button")
+                    ) {
+                        Text("Import & Save", color = MariaColors.ObsidianBg, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(onClick = { rawInput = "" }) {
+                        Text("Clear", color = MariaColors.InkSecondary)
+                    }
+                }
+            }
+
+            // 3. Managed Auto-Harvest Sources
+            SectionCard(title = "Auto-Discovery Feeds (${sources.count { it.enabled }}/${sources.size} active)") {
+                sources.forEach { src ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${src.title} (${src.sourceType})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MariaColors.InkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = src.url,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MariaColors.InkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Switch(
+                            checked = src.enabled,
+                            onCheckedChange = { onToggleSource(src.url, it) }
+                        )
+                        IconButton(onClick = { onDeleteSource(src.url) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = "Remove source",
+                                tint = MariaColors.InkMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. GitHub Subscription Publisher (Device Flow OAuth + PAT)
+            SectionCard(title = "GitHub Subscription Publisher") {
+                if (settings.githubToken.isBlank()) {
+                    Text(
+                        text = "Sign in with GitHub Device Flow OAuth or paste a Personal Access Token (gist/repo scope) to publish your filtered subscription.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MariaColors.InkSecondary
+                    )
+                    Spacer(Modifier.height(8.dp))
+
+                    OutlinedTextField(
+                        value = clientIdInput,
+                        onValueChange = { clientIdInput = it },
+                        label = { Text("GitHub OAuth App Client ID (Device Flow)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Button(
+                        onClick = { onStartDeviceFlow(clientIdInput) },
+                        colors = ButtonDefaults.buttonColors(containerColor = MariaColors.ElectricViolet),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("github_device_flow_button")
+                    ) {
+                        Text("Sign in via GitHub Device Flow")
+                    }
+
+                    if (deviceCode != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MariaColors.SurfaceElevated,
+                            border = BorderStroke(1.dp, MariaColors.LuminousCyan)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "User Code: ${deviceCode.userCode}",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFamily),
+                                    color = MariaColors.LuminousCyan
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = { onCopy(deviceCode.userCode, "Code copied") }) {
+                                        Text("Copy Code")
+                                    }
+                                    TextButton(onClick = {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(deviceCode.verificationUri))
+                                        )
+                                    }) {
+                                        Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Open GitHub")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = patInput,
+                        onValueChange = { patInput = it },
+                        label = { Text("Or Personal Access Token (ghp_... / github_pat_...)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("github_pat_input")
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { onConnectPat(patInput) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("github_pat_connect_button")
+                    ) {
+                        Text("Connect with Token", color = MariaColors.LuminousCyan)
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Connected: @${settings.githubUser}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MariaColors.EmeraldSignal
+                        )
+                        TextButton(onClick = onDisconnectGitHub) {
+                            Text("Sign Out", color = MariaColors.CoralError)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Base64 encode subscription ($verifiedCount verified nodes)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MariaColors.InkSecondary
+                        )
+                        Switch(checked = encodeBase64, onCheckedChange = { encodeBase64 = it })
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { onPublishGist(encodeBase64) },
+                        colors = ButtonDefaults.buttonColors(containerColor = MariaColors.ElectricViolet),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("publish_gist_button")
+                    ) {
+                        Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Publish Secret GitHub Gist Sub")
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = repoOwner,
+                            onValueChange = { repoOwner = it },
+                            label = { Text("Owner") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = repoName,
+                            onValueChange = { repoName = it },
+                            label = { Text("Repo") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = repoPath,
+                        onValueChange = { repoPath = it },
+                        label = { Text("File path in repo") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { onPublishRepo(repoOwner, repoName, repoPath, encodeBase64) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("publish_repo_button")
+                    ) {
+                        Text("Publish to GitHub Repository", color = MariaColors.LuminousCyan)
+                    }
+
+                    if (settings.githubLastPublishedUrl.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MariaColors.SurfaceElevated,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Link, contentDescription = null, tint = MariaColors.EmeraldSignal)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = settings.githubLastPublishedUrl,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MariaColors.InkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = {
+                                    onCopy(settings.githubLastPublishedUrl, "Subscription URL copied")
+                                }) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy subscription URL")
+                                }
+                                IconButton(onClick = { showQrForUrl = settings.githubLastPublishedUrl }) {
+                                    Icon(Icons.Rounded.QrCode2, contentDescription = "QR code for subscription")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (ghStatus.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = ghStatus,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MariaColors.LuminousCyan
+                    )
+                }
+            }
+        }
+    }
+
+    showQrForUrl?.let { url ->
+        QrCodeDialog(
+            title = "GitHub Subscription QR",
+            content = url,
+            onCopy = {
+                onCopy(url, "Subscription URL copied")
+                showQrForUrl = null
+            },
+            onDismiss = { showQrForUrl = null }
+        )
+    }
+}
+
+@Composable
+fun SectionCard(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MariaColors.SurfaceNavy,
+        border = BorderStroke(1.dp, MariaColors.BorderHairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MariaColors.InkPrimary
+            )
+            Spacer(Modifier.height(10.dp))
+            content()
+        }
+    }
+}

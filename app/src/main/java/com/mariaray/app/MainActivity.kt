@@ -1,252 +1,351 @@
 package com.mariaray.app
 
 import android.Manifest
-import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
+import android.app.Activity
 import android.content.pm.PackageManager
-import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
-import android.view.ViewGroup
-import android.widget.ScrollView
-import android.widget.TextView
-import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.lifecycleScope
-import com.mariaray.app.databinding.ActivityMainBinding
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.mariaray.app.ui.MariaViewModel
+import com.mariaray.app.ui.screens.DiscoverSubScreen
+import com.mariaray.app.ui.screens.HomeScreen
+import com.mariaray.app.ui.screens.ProxiesScreen
+import com.mariaray.app.ui.screens.SettingsDiagnosticsScreen
+import com.mariaray.app.ui.theme.MariaColors
+import com.mariaray.app.ui.theme.MariaRayTheme
+import kotlinx.serialization.Serializable
 
-class MainActivity : AppCompatActivity() {
-    private lateinit var binding: ActivityMainBinding
-    private var lastBest: String = ""
-    private val logBuffer = StringBuilder()
+@Serializable object HomeRoute
+@Serializable object ProxiesRoute
+@Serializable object DiscoverRoute
+@Serializable object SettingsRoute
 
-    private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            when (intent?.action) {
-                FilterService.BROADCAST_PROGRESS -> {
-                    val stage = intent.getStringExtra(FilterService.EXTRA_STAGE) ?: ""
-                    val cur = intent.getIntExtra(FilterService.EXTRA_CUR, 0)
-                    val total = intent.getIntExtra(FilterService.EXTRA_TOTAL, 0)
-                    val msg = intent.getStringExtra(FilterService.EXTRA_MSG) ?: ""
-                    if (total > 0) binding.progressBar.progress = (cur * 100 / total)
-                    binding.tvStatus.text = "$stage: $cur/$total"
-                    appendLog("$stage: $cur/$total — $msg")
-                }
-                FilterService.BROADCAST_DONE -> {
-                    val err = intent.getStringExtra(FilterService.EXTRA_ERROR)
-                    if (err != null) {
-                        binding.tvStatus.text = "Error: $err"
-                        appendLog("DONE with error: $err")
-                    } else {
-                        val path = intent.getStringExtra(FilterService.EXTRA_RESULT_PATH)
-                        if (path != null) {
-                            val f = File(path)
-                            if (f.exists()) {
-                                lastBest = f.readText()
-                                val n = lastBest.lines().count { it.isNotBlank() }
-                                binding.tvStatus.text = "Done: $n configs"
-                                binding.progressBar.progress = 100
-                                appendLog("DONE: $n configs kept")
-                            }
-                        }
-                    }
-                    binding.btnFilter.isEnabled = true
-                    binding.btnStop.isEnabled = false
-                }
-            }
-        }
-    }
+private data class NavTab<T : Any>(
+    val route: T,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val tag: String
+)
 
+class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = ActivityMainBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-
-        binding.etInput.setText(
-            "https://raw.githubusercontent.com/v2FreeHub/v2hub-configs/refs/heads/main/Sub-AutoUpdate"
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(MariaColors.ObsidianBg.toArgb()),
+            navigationBarStyle = SystemBarStyle.dark(MariaColors.SurfaceNavy.toArgb())
         )
-
-        binding.btnFilter.setOnClickListener { startFilter() }
-        binding.btnStop.setOnClickListener {
-            val i = Intent(this, FilterService::class.java).apply { action = FilterService.ACTION_STOP }
-            startService(i)
-            binding.tvStatus.text = "Stopping..."
-            appendLog("Stop requested")
+        setContent {
+            MariaRayTheme {
+                MariaRayApp()
+            }
         }
-        binding.btnCopy.setOnClickListener {
-            if (lastBest.isEmpty()) { toast("Nothing to copy"); return@setOnClickListener }
-            copyToClipboard(lastBest, "Copied ${lastBest.lines().count { it.isNotBlank() }} configs")
-        }
-        binding.btnDebug.setOnClickListener { runDebug() }
-        binding.btnSearch.setOnClickListener { runSearch() }
+    }
+}
 
-        // Restore previous result if present
-        val best = File(filesDir, "best.txt")
-        if (best.exists()) {
-            lastBest = best.readText()
-            val n = lastBest.lines().count { it.isNotBlank() }
-            if (n > 0) appendLog("Loaded previous: $n configs")
-        }
+@Composable
+fun MariaRayApp(vm: MariaViewModel = viewModel()) {
+    val context = LocalContext.current
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentDest = backStackEntry?.destination
 
-        requestNotifPermissionIfNeeded()
+    val progress by vm.progress.collectAsStateWithLifecycle()
+    val proxies by vm.proxies.collectAsStateWithLifecycle()
+    val sources by vm.sources.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val coreCaps by vm.coreCaps.collectAsStateWithLifecycle()
+    val searchResults by vm.searchResults.collectAsStateWithLifecycle()
+    val isSearching by vm.isSearching.collectAsStateWithLifecycle()
+    val coreReleases by vm.coreReleases.collectAsStateWithLifecycle()
+    val checkingReleases by vm.checkingReleases.collectAsStateWithLifecycle()
+    val debugReport by vm.debugReport.collectAsStateWithLifecycle()
+    val isRunningDebug by vm.isRunningDebug.collectAsStateWithLifecycle()
+    val deviceCode by vm.deviceCode.collectAsStateWithLifecycle()
+    val ghStatus by vm.ghStatus.collectAsStateWithLifecycle()
+    val installedApps by vm.installedApps.collectAsStateWithLifecycle()
+    val recheckingNodeId by vm.recheckingNodeId.collectAsStateWithLifecycle()
+    val diagSummary by vm.diagSummary.collectAsStateWithLifecycle()
+
+    var pendingNodeConnectId by remember { mutableStateOf<String?>(null) }
+    var showLiveDebug by remember { mutableStateOf(false) }
+
+    val vpnLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val target = pendingNodeConnectId
+            pendingNodeConnectId = null
+            if (target != null) vm.connectNode(target) else vm.startAutoConnect()
+        } else {
+            pendingNodeConnectId = null
+            vm.toast("VPN permission denied")
+        }
     }
 
-    override fun onStart() {
-        super.onStart()
-        val f = IntentFilter().apply {
-            addAction(FilterService.BROADCAST_PROGRESS)
-            addAction(FilterService.BROADCAST_DONE)
-        }
-        ContextCompat.registerReceiver(this, receiver, f, ContextCompat.RECEIVER_NOT_EXPORTED)
-    }
+    val notifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> }
 
-    override fun onStop() {
-        super.onStop()
-        try { unregisterReceiver(receiver) } catch (_: Exception) {}
-    }
-
-    private fun requestNotifPermissionIfNeeded() {
+    LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
+            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
-    private fun startFilter() {
-        val input = binding.etInput.text?.toString()?.trim().orEmpty()
-        if (input.isEmpty()) { toast("Enter URL or paste configs"); return }
-
-        logBuffer.setLength(0)
-        binding.tvOutput.text = ""
-        binding.progressBar.progress = 0
-        binding.tvStatus.text = "Starting..."
-        binding.btnFilter.isEnabled = false
-        binding.btnStop.isEnabled = true
-        appendLog("Starting filter with ${input.length} chars input")
-
-        val intent = Intent(this, FilterService::class.java).apply {
-            action = FilterService.ACTION_START
-            putExtra(FilterService.EXTRA_INPUT, input)
-        }
-        try {
-            ContextCompat.startForegroundService(this, intent)
-        } catch (e: Exception) {
-            appendLog("ERROR: Cannot start service: ${e.message}")
-            binding.btnFilter.isEnabled = true
-            binding.btnStop.isEnabled = false
+    fun triggerConnect(nodeId: String? = null) {
+        val prep = vm.needsVpnPermission()
+        if (prep != null) {
+            pendingNodeConnectId = nodeId
+            vpnLauncher.launch(prep)
+        } else {
+            if (nodeId != null) vm.connectNode(nodeId) else vm.startAutoConnect()
         }
     }
 
-    private fun runDebug() {
-        binding.btnDebug.isEnabled = false
-        binding.tvStatus.text = "Running debug tests..."
-        appendLog("Debug: starting tests")
-        lifecycleScope.launch {
-            try {
-                val results = DebugReport.runAll(this@MainActivity)
-                val report = DebugReport.format(results)
-                appendLog("Debug: done — ${results.count { it.passed }}/${results.size} passed")
-                showReportDialog(report)
-            } catch (e: Exception) {
-                appendLog("Debug failed: ${e.message}")
-                toast("Debug failed: ${e.message}")
-            } finally {
-                binding.btnDebug.isEnabled = true
-                binding.tvStatus.text = "Ready"
-            }
+    val tabs = listOf(
+        NavTab(HomeRoute, "Home", Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
+        NavTab(ProxiesRoute, "Proxies", Icons.Rounded.Public, Icons.Outlined.Public, "nav_proxies"),
+        NavTab(DiscoverRoute, "Discover", Icons.Rounded.Explore, Icons.Outlined.Explore, "nav_discover"),
+        NavTab(SettingsRoute, "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
+    )
+
+    fun navigateTab(route: Any) {
+        navController.navigate(route) {
+            popUpTo(HomeRoute) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
         }
     }
 
-    private fun runSearch() {
-        val q = binding.etSearch.text?.toString()?.trim().orEmpty()
-        binding.btnSearch.isEnabled = false
-        binding.tvStatus.text = "Searching..."
-        appendLog("Search: query='${q.ifBlank { "(defaults)" }}'")
-        lifecycleScope.launch {
-            try {
-                val results = SubLinkFinder.search(q)
-                appendLog("Search: ${results.size} results")
-                if (results.isEmpty()) {
-                    toast("No results found")
-                    return@launch
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp
+
+        Scaffold(
+            containerColor = MariaColors.ObsidianBg,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            bottomBar = {
+                if (!useNavRail) {
+                    NavigationBar(
+                        containerColor = MariaColors.SurfaceNavy,
+                        contentColor = MariaColors.InkPrimary
+                    ) {
+                        tabs.forEach { tab ->
+                            val selected = currentDest?.hasRoute(tab.route::class) == true
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateTab(tab.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag(tab.tag),
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MariaColors.LuminousCyan,
+                                    selectedTextColor = MariaColors.LuminousCyan,
+                                    indicatorColor = MariaColors.ElectricViolet.copy(alpha = 0.24f),
+                                    unselectedIconColor = MariaColors.InkSecondary,
+                                    unselectedTextColor = MariaColors.InkSecondary
+                                )
+                            )
+                        }
+                    }
                 }
-                showSearchResults(results)
-            } catch (e: Exception) {
-                appendLog("Search failed: ${e.message}")
-                toast("Search failed: ${e.message}")
-            } finally {
-                binding.btnSearch.isEnabled = true
-                binding.tvStatus.text = "Ready"
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useNavRail) {
+                    NavigationRail(
+                        containerColor = MariaColors.SurfaceNavy,
+                        contentColor = MariaColors.InkPrimary
+                    ) {
+                        tabs.forEach { tab ->
+                            val selected = currentDest?.hasRoute(tab.route::class) == true
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTab(tab.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag(tab.tag),
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MariaColors.LuminousCyan,
+                                    selectedTextColor = MariaColors.LuminousCyan,
+                                    indicatorColor = MariaColors.ElectricViolet.copy(alpha = 0.24f),
+                                    unselectedIconColor = MariaColors.InkSecondary,
+                                    unselectedTextColor = MariaColors.InkSecondary
+                                )
+                            )
+                        }
+                    }
+                }
+
+                NavHost(
+                    navController = navController,
+                    startDestination = HomeRoute,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    composable<HomeRoute> {
+                        val activeNode = proxies.firstOrNull { it.fingerprint == progress.activeNodeId }
+                            ?: proxies.firstOrNull { it.isVerified }
+                        HomeScreen(
+                            progress = progress,
+                            settings = settings,
+                            activeNode = activeNode,
+                            verifiedCount = proxies.count { it.isVerified },
+                            sourceCount = sources.count { it.enabled },
+                            coreCaps = coreCaps,
+                            onMainActionClick = {
+                                if (vm.isWorkingOrConnected()) vm.disconnect()
+                                else triggerConnect(null)
+                            },
+                            onRoutingModeChange = vm::setRoutingMode,
+                            onOpenProxies = { navigateTab(ProxiesRoute) },
+                            onOpenDiscover = { navigateTab(DiscoverRoute) },
+                            onOpenLiveDebug = { showLiveDebug = true }
+                        )
+                    }
+                    composable<ProxiesRoute> {
+                        ProxiesScreen(
+                            proxies = proxies,
+                            activeNodeId = progress.activeNodeId,
+                            recheckingNodeId = recheckingNodeId,
+                            onConnectNode = { triggerConnect(it.fingerprint) },
+                            onToggleFavorite = vm::toggleFavorite,
+                            onRecheckServices = vm::recheckServices,
+                            onEditConfig = vm::saveEditedUri,
+                            onCopyUri = { vm.copyToClipboard(it, "Config URI copied") },
+                            onClearAll = vm::clearProxies
+                        )
+                    }
+                    composable<DiscoverRoute> {
+                        DiscoverSubScreen(
+                            settings = settings,
+                            sources = sources,
+                            searchResults = searchResults,
+                            isSearching = isSearching,
+                            deviceCode = deviceCode,
+                            ghStatus = ghStatus,
+                            verifiedCount = proxies.count { it.isVerified },
+                            onImportInput = vm::importRawInput,
+                            onRunSearch = vm::runAdvancedSearch,
+                            onAddSource = vm::addSource,
+                            onToggleSource = vm::toggleSource,
+                            onDeleteSource = vm::deleteSource,
+                            onStartDeviceFlow = vm::startGitHubDeviceFlow,
+                            onConnectPat = vm::connectWithPat,
+                            onDisconnectGitHub = vm::disconnectGitHub,
+                            onPublishGist = vm::publishToGist,
+                            onPublishRepo = vm::publishToRepo,
+                            onCopy = vm::copyToClipboard
+                        )
+                    }
+                    composable<SettingsRoute> {
+                        SettingsDiagnosticsScreen(
+                            settings = settings,
+                            coreCaps = coreCaps,
+                            coreReleases = coreReleases,
+                            checkingReleases = checkingReleases,
+                            installedApps = installedApps,
+                            diagSummary = diagSummary,
+                            debugReport = debugReport,
+                            isRunningDebug = isRunningDebug,
+                            onSetFingerprint = vm::setUtlsFingerprint,
+                            onSetConcurrency = vm::setConcurrency,
+                            onToggleRequiredService = vm::toggleRequiredService,
+                            onToggleBypassApp = vm::toggleBypassApp,
+                            onCheckCoreReleases = vm::checkCoreReleases,
+                            onRunDiagnostics = vm::runDiagnostics,
+                            onOpenLiveDebug = { showLiveDebug = true },
+                            onSaveBugBundle = vm::saveBugReportToAppStorage,
+                            onBuildFullReport = vm::buildFullReportText,
+                            onShareFullReport = { vm.shareFullReport(context) },
+                            onClearDiagnostics = vm::clearAllDiagnostics,
+                            onCopyReport = { vm.copyToClipboard(it, "Full report copied") },
+                            onNotify = vm::toast
+                        )
+                    }
+                }
             }
         }
-    }
 
-    private fun showSearchResults(results: List<SubLinkResult>) {
-        val display = results.map { r ->
-            val stars = if (r.stars > 0) " ⭐${r.stars}" else ""
-            "[${r.source}]$stars ${r.title}\n${r.url}"
+        if (showLiveDebug) {
+            com.mariaray.app.ui.components.LiveDebugDialog(
+                progress = progress,
+                diagSummary = diagSummary,
+                isRunningSelfTest = isRunningDebug,
+                buildLiveBrief = vm::buildLiveDebugBrief,
+                onRunSelfTest = vm::runDiagnostics,
+                onSave = { vm.saveBugReportToAppStorage() },
+                onShare = { vm.shareFullReport(context) },
+                onCopy = { vm.copyToClipboard(it, "Live debug brief copied") },
+                onClear = vm::clearAllDiagnostics,
+                onDismiss = { showLiveDebug = false }
+            )
         }
-        val items: Array<CharSequence> = Array<CharSequence>(display.size) { display[it] }
-        AlertDialog.Builder(this)
-            .setTitle("${results.size} results")
-            .setItems(items) { _, which ->
-                val chosen = results[which]
-                binding.etInput.setText(chosen.url)
-                toast("URL loaded. Press Filter.")
-                appendLog("Selected: ${chosen.url}")
-            }
-            .setNegativeButton("Close", null)
-            .show()
     }
-
-    private fun showReportDialog(report: String) {
-        val tv = TextView(this).apply {
-            text = report
-            typeface = Typeface.MONOSPACE
-            setTextIsSelectable(true)
-            textSize = 10f
-            setPadding(32, 16, 32, 16)
-        }
-        val sv = ScrollView(this).apply {
-            addView(tv, ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Debug Report")
-            .setView(sv)
-            .setPositiveButton("Copy") { _, _ -> copyToClipboard(report, "Report copied") }
-            .setNegativeButton("Close", null)
-            .show()
-    }
-
-    private fun appendLog(msg: String) {
-        val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
-        logBuffer.append("[$ts] ").append(msg).append('\n')
-        binding.tvOutput.text = logBuffer.toString()
-        binding.svOutput.post { binding.svOutput.fullScroll(ScrollView.FOCUS_DOWN) }
-    }
-
-    private fun copyToClipboard(text: String, msg: String) {
-        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cb.setPrimaryClip(ClipData.newPlainText("MariaRay", text))
-        toast(msg)
-    }
-
-    private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_SHORT).show()
 }

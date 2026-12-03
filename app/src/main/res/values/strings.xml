@@ -1,11 +1,13 @@
 <resources>
     <string name="app_name">MariaRay</string>
-    <string name="hint_input">Sub URL / base64 / configs (ss://, vmess://, ...)</string>
-    <string name="hint_search">Search query (blank = defaults)</string>
-    <string name="btn_filter">Filter</string>
-    <string name="btn_stop">Stop</string>
-    <string name="btn_copy">Copy</string>
-    <string name="btn_search">Search Subs</string>
-    <string name="btn_debug">Debug</string>
-    <string name="status_ready">Ready</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_proxies">Proxies</string>
+    <string name="nav_discover">Discover</string>
+    <string name="nav_settings">Settings</string>
+    <string name="tap_to_connect">Tap to Auto-Connect</string>
+    <string name="tap_to_stop">Tap to Disconnect</string>
+    <string name="scanning_network">Scanning &amp; Verifying</string>
+    <string name="connected_label">Protected Tunnel Active</string>
+    <string name="hint_input">Sub URL / base64 / configs (vless://, hy2://, tuic://, ...)</string>
+    <string name="hint_search">Search query (blank = multi-source auto)</string>
 </resources>
