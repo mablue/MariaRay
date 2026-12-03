@@ -17,6 +17,7 @@ jobs:
     env:
       DEFAULT_XRAY_VERSION: v26.11.9
       DEFAULT_SINGBOX_VERSION: 1.14.7
+      GRADLE_OPTS: "-Xmx4g -XX:MaxMetaspaceSize=1g -XX:+HeapDumpOnOutOfMemoryError"
 
     steps:
       - name: Checkout repository
@@ -32,7 +33,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
-          cache-write-only: true
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
@@ -183,7 +183,7 @@ jobs:
 
           echo "=== 1) Cafe Bazaar Split Release APKs (minified + unique ABI versionCodes) ==="
           rm -rf app/build/outputs/apk/release
-          "$GW" :app:assembleRelease -PsplitApks=true -PtargetStore=bazaar --no-daemon --build-cache --rerun-tasks --stacktrace
+          "$GW" :app:assembleRelease -PsplitApks=true -PtargetStore=bazaar --no-daemon --build-cache --stacktrace
           shopt -s nullglob
           for f in app/build/outputs/apk/release/app-*-release.apk; do
             base=$(basename "$f")
@@ -195,7 +195,7 @@ jobs:
 
           echo "=== 2) Myket Split Release APKs (minified + unique ABI versionCodes) ==="
           rm -rf app/build/outputs/apk/release
-          "$GW" :app:assembleRelease -PsplitApks=true -PtargetStore=myket --no-daemon --build-cache --rerun-tasks --stacktrace
+          "$GW" :app:assembleRelease -PsplitApks=true -PtargetStore=myket --no-daemon --build-cache --stacktrace
           for f in app/build/outputs/apk/release/app-*-release.apk; do
             base=$(basename "$f")
             abi=$(echo "$base" | sed -E 's/^app-(.+)-release\.apk$/\1/')
@@ -237,7 +237,7 @@ jobs:
 
           echo "=== 6) Universal All-Stores Sideload APK ==="
           rm -rf app/build/outputs/apk/release
-          "$GW" :app:assembleRelease -PtargetStore=all --no-daemon --build-cache --rerun-tasks --stacktrace
+          "$GW" :app:assembleRelease -PtargetStore=all --no-daemon --build-cache --stacktrace
           cp app/build/outputs/apk/release/app-release.apk "dist-release/mariaray-${VER}-${SHA}-universal-release.apk"
 
           (cd dist-release && sha256sum *.apk *.aab *.bin > SHA256SUMS.txt)
