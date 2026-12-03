@@ -305,12 +305,12 @@ class MariaVpnService : VpnService() {
 
         // Start in-process TCP/TLS Anti-DPI Desync Shield if eligible
         val parsed = UnifiedConfigParser.parse(node.rawUri)
-        val useDesync = prefs.antiDpiDesyncEnabled &&
+        val (dialHost, dialPort) = if (
+            prefs.antiDpiDesyncEnabled &&
             parsed != null &&
-            UnifiedConfigParser.isTcpDesyncEligible(parsed) &&
-            dna.desyncMode != DesyncMode.OFF
-
-        val (dialHost, dialPort) = if (useDesync && parsed != null) {
+            dna.desyncMode != DesyncMode.OFF &&
+            UnifiedConfigParser.isTcpDesyncEligible(parsed)
+        ) {
             val relay = AntiDpiDesyncRelay(
                 remoteHost = parsed.host,
                 remotePort = parsed.port,
