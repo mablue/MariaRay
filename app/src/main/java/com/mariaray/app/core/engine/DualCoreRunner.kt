@@ -2,7 +2,9 @@ package com.mariaray.app.core.engine
 
 import android.content.Context
 import com.mariaray.app.core.parser.UnifiedConfigParser
+import com.mariaray.app.core.stealth.AntiDpiDesyncRelay
 import com.mariaray.app.data.model.CoreType
+import com.mariaray.app.data.model.DesyncMode
 import com.mariaray.app.data.model.ParsedProxy
 import com.mariaray.app.data.model.SanctionedService
 import com.mariaray.app.data.model.ServiceStatus
@@ -92,41 +94,83 @@ class DualCoreRunner(private val context: Context) {
         }
     }
 
+    fun canProbeWithoutNativeCore(proxy: ParsedProxy): Boolean =
+        proxy.protocol == com.mariaray.app.data.model.ProxyProtocol.SOCKS ||
+            proxy.protocol == com.mariaray.app.data.model.ProxyProtocol.HTTP
+
     fun verifyHttpAndSpeed(
         proxy: ParsedProxy,
         utlsFingerprint: String,
-        measureSpeed: Boolean
+        measureSpeed: Boolean,
+        desyncMode: DesyncMode = DesyncMode.OFF
     ): ProbeOutcome {
         val chosenCore = selectCoreFor(proxy)
         if (chosenCore == null) {
-            return ProbeOutcome(passed = false, pingMs = -1, speedKbps = 0.0)
+            val directClient = buildDirectProxyClient(proxy, if (measureSpeed) 7L else 4L)
+                ?: return ProbeOutcome(passed = false, pingMs = -1, speedKbps = 0.0)
+            val ping = verifyAntiDpiHttpWithClient(directClient)
+            if (ping <= 0) return ProbeOutcome(passed = false, pingMs = -1, speedKbps = 0.0)
+            val speed = if (measureSpeed) {
+                measureDownloadKbpsWithClient(buildDirectProxyClient(proxy, 7L) ?: directClient)
+            } else 0.0
+            return ProbeOutcome(passed = true, pingMs = ping, speedKbps = speed, coreUsed = CoreType.SING_BOX)
         }
-        val port = allocateFreePort() ?: return ProbeOutcome(false, -1)
+        var desyncRelay: AntiDpiDesyncRelay? = null
+        val useDesync = desyncMode != DesyncMode.OFF && UnifiedConfigParser.isTcpDesyncEligible(proxy)
+        val (dialHost, dialPort) = if (useDesync) {
+            val relay = AntiDpiDesyncRelay(
+                remoteHost = proxy.host,
+                remotePort = proxy.port,
+                mode = desyncMode,
+                splitOffsetBytes = 3,
+                jitterMs = 3
+            )
+            desyncRelay = relay
+            "127.0.0.1" to relay.start()
+        } else {
+            null to null
+        }
+
+        val port = allocateFreePort() ?: run {
+            runCatching { desyncRelay?.close() }
+            return ProbeOutcome(false, -1)
+        }
         val cfgFile = File(workDir, "probe_${port}.json")
         val configJson = when (chosenCore) {
-            CoreType.SING_BOX -> UnifiedConfigParser.toSingBoxSocksConfig(proxy.rawUri, port, utlsFingerprint)
-            CoreType.XRAY -> UnifiedConfigParser.toXrayConfig(proxy.rawUri, port, utlsFingerprint)
-        } ?: return ProbeOutcome(false, -1)
+            CoreType.SING_BOX -> UnifiedConfigParser.toSingBoxSocksConfig(
+                proxy.rawUri, port, utlsFingerprint,
+                overrideHost = dialHost, overridePort = dialPort
+            )
+            CoreType.XRAY -> UnifiedConfigParser.toXrayConfig(
+                proxy.rawUri, port, utlsFingerprint,
+                overrideHost = dialHost, overridePort = dialPort
+            )
+        } ?: run {
+            runCatching { desyncRelay?.close() }
+            return ProbeOutcome(false, -1)
+        }
 
         cfgFile.writeText(configJson)
         val proc = launchCore(chosenCore, cfgFile) ?: run {
             cfgFile.delete()
+            runCatching { desyncRelay?.close() }
             return ProbeOutcome(false, -1)
         }
 
         return try {
-            if (!waitLocalPort(port, 1600)) {
+            if (!waitLocalPort(port, 1800, proc)) {
                 return ProbeOutcome(false, -1, coreUsed = chosenCore)
             }
-            val ping = verifyAntiDpiHttp(port)
+            val ping = verifyAntiDpiHttpWithClient(socksClient(port, 4))
             if (ping <= 0) {
                 return ProbeOutcome(false, -1, coreUsed = chosenCore)
             }
-            val speed = if (measureSpeed) measureDownloadKbps(port) else 0.0
+            val speed = if (measureSpeed) measureDownloadKbpsWithClient(socksClient(port, 7)) else 0.0
             ProbeOutcome(passed = true, pingMs = ping, speedKbps = speed, coreUsed = chosenCore)
         } finally {
             runCatching { proc.destroyForcibly() }
             activeProcs.remove(proc)
+            runCatching { desyncRelay?.close() }
             cfgFile.delete()
         }
     }
@@ -136,7 +180,13 @@ class DualCoreRunner(private val context: Context) {
         utlsFingerprint: String
     ): Map<SanctionedService, ServiceStatus> = coroutineScope {
         val chosenCore = selectCoreFor(proxy)
-            ?: return@coroutineScope SanctionedService.entries.associateWith { ServiceStatus.UNKNOWN }
+        if (chosenCore == null) {
+            val directClient = buildDirectProxyClient(proxy, 6L)
+                ?: return@coroutineScope SanctionedService.entries.associateWith { ServiceStatus.UNKNOWN }
+            return@coroutineScope SanctionedService.entries.map { service ->
+                async(Dispatchers.IO) { service to checkSingleService(directClient, service) }
+            }.awaitAll().toMap()
+        }
         val port = allocateFreePort()
             ?: return@coroutineScope SanctionedService.entries.associateWith { ServiceStatus.UNKNOWN }
         val cfgFile = File(workDir, "svc_${port}.json")
@@ -152,7 +202,7 @@ class DualCoreRunner(private val context: Context) {
         }
 
         try {
-            if (!waitLocalPort(port, 1800)) {
+            if (!waitLocalPort(port, 1800, proc)) {
                 return@coroutineScope SanctionedService.entries.associateWith { ServiceStatus.BLOCKED }
             }
             val client = socksClient(port, 6)
@@ -217,8 +267,7 @@ class DualCoreRunner(private val context: Context) {
         }
     }
 
-    private fun verifyAntiDpiHttp(port: Int): Int {
-        val client = socksClient(port, 4)
+    private fun verifyAntiDpiHttpWithClient(client: OkHttpClient): Int {
         // Strict Check 1: HTTPS Cloudflare trace verifying actual edge IP/location tokens
         val t0 = System.currentTimeMillis()
         try {
@@ -258,8 +307,7 @@ class DualCoreRunner(private val context: Context) {
         return -1
     }
 
-    private fun measureDownloadKbps(port: Int): Double {
-        val client = socksClient(port, 7)
+    private fun measureDownloadKbpsWithClient(client: OkHttpClient): Double {
         return try {
             val req = Request.Builder()
                 .url("https://speed.cloudflare.com/__down?bytes=200000")
@@ -271,6 +319,36 @@ class DualCoreRunner(private val context: Context) {
         } catch (_: Exception) {
             0.0
         }
+    }
+
+    private fun buildDirectProxyClient(proxy: ParsedProxy, timeoutSec: Long): OkHttpClient? {
+        val type = when (proxy.protocol) {
+            com.mariaray.app.data.model.ProxyProtocol.SOCKS -> Proxy.Type.SOCKS
+            com.mariaray.app.data.model.ProxyProtocol.HTTP -> Proxy.Type.HTTP
+            else -> return null
+        }
+        val uri = runCatching { java.net.URI(proxy.rawUri) }.getOrNull()
+        val userInfo = uri?.userInfo
+        val builder = OkHttpClient.Builder()
+            .proxy(Proxy(type, InetSocketAddress(proxy.host, proxy.port)))
+            .connectTimeout(timeoutSec, TimeUnit.SECONDS)
+            .readTimeout(timeoutSec, TimeUnit.SECONDS)
+            .followRedirects(false)
+        if (!userInfo.isNullOrBlank()) {
+            val parts = userInfo.split(':', limit = 2)
+            val user = parts.getOrNull(0).orEmpty()
+            val pass = parts.getOrNull(1).orEmpty()
+            if (type == Proxy.Type.HTTP) {
+                val cred = okhttp3.Credentials.basic(user, pass)
+                builder.proxyAuthenticator { _, response ->
+                    response.request.newBuilder().header("Proxy-Authorization", cred).build()
+                }
+            } else {
+                // Authenticated SOCKS5 requires native core; keep pure-JVM fallback unauthenticated
+                return null
+            }
+        }
+        return builder.build()
     }
 
     private fun socksClient(port: Int, timeoutSec: Long): OkHttpClient =
@@ -289,9 +367,10 @@ class DualCoreRunner(private val context: Context) {
         }
     }
 
-    private fun waitLocalPort(port: Int, timeoutMs: Int): Boolean {
+    private fun waitLocalPort(port: Int, timeoutMs: Int, proc: Process? = null): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
+            if (proc != null && !proc.isAlive) return false
             try {
                 Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 100) }
                 return true

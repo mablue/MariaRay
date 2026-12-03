@@ -1,0 +1,472 @@
+package com.mariaray.app.core.mesh
+
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.PublicKey
+import java.security.SecureRandom
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+data class MeshIdentity(
+    val alias: String,
+    val privateKeyB64: String,
+    val publicKeyB64: String,
+    val pubIdHex: String
+)
+
+data class DecodedMeshEvent(
+    val eventId: String,
+    val channelId: String,
+    val authorId: String,
+    val authorName: String,
+    val kind: Int,
+    val content: String,
+    val createdAt: Long,
+    val isEncrypted: Boolean,
+    val proxyUri: String,
+    val rawJson: String
+)
+
+sealed class ParsedMeshInvite {
+    data class RoomInvite(
+        val channelId: String,
+        val name: String,
+        val secretKeyB64: String,
+        val peerEndpoint: String?
+    ) : ParsedMeshInvite()
+
+    data class PeerEndpoint(
+        val endpoint: String,
+        val label: String,
+        val source: String
+    ) : ParsedMeshInvite()
+
+    data class BridgeInvite(
+        val bridgeId: String,
+        val alias: String,
+        val endpoint: String,
+        val skin: String,
+        val secretB64: String
+    ) : ParsedMeshInvite()
+}
+
+object MeshCrypto {
+    private val rng = SecureRandom()
+    const val DEFAULT_COMMUNITY_SEED = "mariaray-open-survival-community-seed-2026"
+    private val BENIGN_DEVICE_PREFIXES = listOf("Pixel", "Galaxy", "Redmi", "Watch", "Audio", "Sense")
+
+    fun generateIdentity(defaultAlias: String): MeshIdentity {
+        val kpg = KeyPairGenerator.getInstance("EC")
+        kpg.initialize(ECGenParameterSpec("secp256r1"), rng)
+        val kp = kpg.generateKeyPair()
+        val privB64 = Base64.encodeToString(kp.private.encoded, Base64.NO_WRAP)
+        val pubB64 = Base64.encodeToString(kp.public.encoded, Base64.NO_WRAP)
+        return MeshIdentity(
+            alias = defaultAlias,
+            privateKeyB64 = privB64,
+            publicKeyB64 = pubB64,
+            pubIdHex = pubIdFromSpki(kp.public.encoded)
+        )
+    }
+
+    fun loadIdentity(alias: String, privB64: String, pubB64: String): MeshIdentity? {
+        if (privB64.isBlank() || pubB64.isBlank()) return null
+        return runCatching {
+            val spki = Base64.decode(pubB64, Base64.DEFAULT)
+            MeshIdentity(
+                alias = alias.ifBlank { "MariaNode" },
+                privateKeyB64 = privB64,
+                publicKeyB64 = pubB64,
+                pubIdHex = pubIdFromSpki(spki)
+            )
+        }.getOrNull()
+    }
+
+    fun pubIdFromSpki(spkiBytes: ByteArray): String = sha256Hex(spkiBytes)
+
+    fun generateRoomSecret(): String {
+        val bytes = ByteArray(32)
+        rng.nextBytes(bytes)
+        return Base64.encodeToString(bytes, Base64.NO_WRAP or Base64.URL_SAFE)
+    }
+
+    fun generateRoomId(): String {
+        val bytes = ByteArray(8)
+        rng.nextBytes(bytes)
+        return "grp-" + bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    fun encryptText(plaintext: String, secretKeyB64: String): String {
+        val keyBytes = MessageDigest.getInstance("SHA-256").digest(secretKeyB64.toByteArray(Charsets.UTF_8))
+        val iv = ByteArray(12).also { rng.nextBytes(it) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+        val ct = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        return "enc1:" +
+            Base64.encodeToString(iv, Base64.NO_WRAP) + ":" +
+            Base64.encodeToString(ct, Base64.NO_WRAP)
+    }
+
+    fun decryptText(payload: String, secretKeyB64: String): String? {
+        if (!payload.startsWith("enc1:") || secretKeyB64.isBlank()) return null
+        val parts = payload.split(':', limit = 3)
+        if (parts.size != 3) return null
+        return runCatching {
+            val keyBytes = MessageDigest.getInstance("SHA-256").digest(secretKeyB64.toByteArray(Charsets.UTF_8))
+            val iv = Base64.decode(parts[1], Base64.DEFAULT)
+            val ct = Base64.decode(parts[2], Base64.DEFAULT)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    fun createSignedEvent(
+        identity: MeshIdentity,
+        channelId: String,
+        kind: Int,
+        content: String,
+        isEncrypted: Boolean = false,
+        proxyUri: String = ""
+    ): DecodedMeshEvent {
+        val createdAt = System.currentTimeMillis() / 1000L
+        val tags = JSONArray().apply {
+            put(JSONArray().put("c").put(channelId))
+            put(JSONArray().put("alias").put(identity.alias.take(24)))
+            put(JSONArray().put("pk").put(identity.publicKeyB64))
+            if (isEncrypted) put(JSONArray().put("enc").put("aes-256-gcm"))
+            if (proxyUri.isNotBlank()) put(JSONArray().put("proxy").put(proxyUri))
+        }
+        val canonical = "[0,\"${identity.pubIdHex}\",$createdAt,$kind,${tags},${JSONObject.quote(content)}]"
+        val id = sha256Hex(canonical.toByteArray(Charsets.UTF_8))
+
+        val privBytes = Base64.decode(identity.privateKeyB64, Base64.DEFAULT)
+        val kf = KeyFactory.getInstance("EC")
+        val privKey: PrivateKey = kf.generatePrivate(PKCS8EncodedKeySpec(privBytes))
+        val signer = Signature.getInstance("SHA256withECDSA").apply {
+            initSign(privKey, rng)
+            update(id.toByteArray(Charsets.UTF_8))
+        }
+        val sigB64 = Base64.encodeToString(signer.sign(), Base64.NO_WRAP)
+
+        val obj = JSONObject().apply {
+            put("id", id)
+            put("pubkey", identity.pubIdHex)
+            put("created_at", createdAt)
+            put("kind", kind)
+            put("tags", tags)
+            put("content", content)
+            put("sig", sigB64)
+        }
+        return DecodedMeshEvent(
+            eventId = id,
+            channelId = channelId,
+            authorId = identity.pubIdHex,
+            authorName = identity.alias,
+            kind = kind,
+            content = content,
+            createdAt = createdAt,
+            isEncrypted = isEncrypted,
+            proxyUri = proxyUri,
+            rawJson = obj.toString()
+        )
+    }
+
+    fun verifyAndDecodeEvent(obj: JSONObject): DecodedMeshEvent? {
+        return runCatching {
+            val id = obj.optString("id")
+            val pubkey = obj.optString("pubkey")
+            val createdAt = obj.optLong("created_at", -1L)
+            val kind = obj.optInt("kind", -1)
+            val tags = obj.optJSONArray("tags") ?: JSONArray()
+            val content = obj.optString("content")
+            val sigB64 = obj.optString("sig")
+            if (id.length != 64 || pubkey.length != 64 || createdAt <= 0L || sigB64.isBlank()) return null
+
+            var channelId = "iran-survive"
+            var alias = "Peer-${pubkey.take(6)}"
+            var pkB64 = ""
+            var isEncrypted = false
+            var proxyUri = ""
+
+            for (i in 0 until tags.length()) {
+                val t = tags.optJSONArray(i) ?: continue
+                when (t.optString(0)) {
+                    "c" -> channelId = t.optString(1).ifBlank { channelId }
+                    "alias" -> alias = t.optString(1).ifBlank { alias }
+                    "pk" -> pkB64 = t.optString(1)
+                    "enc" -> isEncrypted = t.optString(1).isNotBlank()
+                    "proxy" -> proxyUri = t.optString(1)
+                }
+            }
+            if (pkB64.isBlank()) return null
+
+            val spkiBytes = Base64.decode(pkB64, Base64.DEFAULT)
+            if (!pubIdFromSpki(spkiBytes).equals(pubkey, ignoreCase = true)) return null
+
+            val canonical = "[0,\"$pubkey\",$createdAt,$kind,${tags},${JSONObject.quote(content)}]"
+            val expectedId = sha256Hex(canonical.toByteArray(Charsets.UTF_8))
+            if (!expectedId.equals(id, ignoreCase = true)) return null
+
+            val pubKey: PublicKey = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(spkiBytes))
+            val verifier = Signature.getInstance("SHA256withECDSA").apply {
+                initVerify(pubKey)
+                update(id.toByteArray(Charsets.UTF_8))
+            }
+            val sigBytes = Base64.decode(sigB64, Base64.DEFAULT)
+            if (!verifier.verify(sigBytes)) return null
+
+            DecodedMeshEvent(
+                eventId = id,
+                channelId = channelId,
+                authorId = pubkey,
+                authorName = alias,
+                kind = kind,
+                content = content,
+                createdAt = createdAt,
+                isEncrypted = isEncrypted,
+                proxyUri = proxyUri,
+                rawJson = obj.toString()
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * Generates a signatureless HMAC time-rotating device beacon (10-minute rolling epoch)
+     * with ZERO fixed prefixes like "MR#" or "MariaRay". Format looks like an ordinary gadget
+     * name: e.g. "Pixel-a4f9c28103e7b914c8" (6B XOR-masked IPv4:Port + 3B HMAC tag).
+     */
+    fun encodeStealthBluetoothBeacon(
+        ip: String,
+        port: Int,
+        seed: String = DEFAULT_COMMUNITY_SEED,
+        nowMs: Long = System.currentTimeMillis()
+    ): String {
+        val octets = ip.trim().split('.')
+        if (octets.size != 4) return encodeBluetoothBeacon(ip, port)
+        val nums = octets.mapNotNull { it.toIntOrNull()?.takeIf { n -> n in 0..255 } }
+        if (nums.size != 4) return encodeBluetoothBeacon(ip, port)
+
+        val epoch = nowMs / 600_000L
+        val plain = ByteArray(6).apply {
+            for (i in 0..3) this[i] = nums[i].toByte()
+            this[4] = ((port shr 8) and 0xFF).toByte()
+            this[5] = (port and 0xFF).toByte()
+        }
+        val mask = hmacSha256(seed.toByteArray(Charsets.UTF_8), "bt-mask|$epoch".toByteArray(Charsets.UTF_8))
+        val masked = ByteArray(6) { i -> (plain[i].toInt() xor mask[i].toInt()).toByte() }
+        val tag = hmacSha256(seed.toByteArray(Charsets.UTF_8), "bt-tag|$epoch".toByteArray(Charsets.UTF_8) + masked)
+        val combinedHex = (masked + tag.copyOf(3)).joinToString("") { "%02x".format(it) }
+        val prefix = BENIGN_DEVICE_PREFIXES[((epoch.toInt() and 0x7FFFFFFF) % BENIGN_DEVICE_PREFIXES.size)]
+        return "$prefix-$combinedHex"
+    }
+
+    fun decodeStealthBluetoothBeacon(
+        rawInput: String,
+        candidateSeeds: List<String> = listOf(DEFAULT_COMMUNITY_SEED),
+        nowMs: Long = System.currentTimeMillis()
+    ): ParsedMeshInvite.PeerEndpoint? {
+        val hexMatches = Regex("""\b[0-9a-fA-F]{18}\b""").findAll(rawInput)
+        val baseEpoch = nowMs / 600_000L
+        val epochs = listOf(baseEpoch, baseEpoch - 1L, baseEpoch + 1L)
+
+        for (m in hexMatches) {
+            val bytes = runCatching {
+                val s = m.value
+                ByteArray(9) { idx -> s.substring(idx * 2, idx * 2 + 2).toInt(16).toByte() }
+            }.getOrNull() ?: continue
+            val masked = bytes.copyOfRange(0, 6)
+            val actualTag = bytes.copyOfRange(6, 9)
+
+            for (seed in candidateSeeds.distinct()) {
+                val key = seed.toByteArray(Charsets.UTF_8)
+                for (ep in epochs) {
+                    val expectedTag = hmacSha256(key, "bt-tag|$ep".toByteArray(Charsets.UTF_8) + masked).copyOf(3)
+                    if (MessageDigest.isEqual(expectedTag, actualTag)) {
+                        val mask = hmacSha256(key, "bt-mask|$ep".toByteArray(Charsets.UTF_8))
+                        val plain = ByteArray(6) { i -> (masked[i].toInt() xor mask[i].toInt()).toByte() }
+                        val ip = (0..3).joinToString(".") { (plain[it].toInt() and 0xFF).toString() }
+                        val port = ((plain[4].toInt() and 0xFF) shl 8) or (plain[5].toInt() and 0xFF)
+                        if (port in 1..65535) {
+                            return ParsedMeshInvite.PeerEndpoint("$ip:$port", "Stealth $ip:$port", "BT_STEALTH")
+                        }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    fun stealthMdnsServiceType(
+        seed: String = DEFAULT_COMMUNITY_SEED,
+        nowMs: Long = System.currentTimeMillis()
+    ): String {
+        val epoch = nowMs / 600_000L
+        val digest = hmacSha256(seed.toByteArray(Charsets.UTF_8), "mdns|$epoch".toByteArray(Charsets.UTF_8))
+        val hex8 = digest.take(4).joinToString("") { "%02x".format(it) }
+        return "_s$hex8._tcp."
+    }
+
+    fun encodeBluetoothBeacon(ip: String, port: Int): String = encodeStealthBluetoothBeacon(ip, port)
+
+    fun buildBridgeInviteToken(
+        bridgeId: String,
+        alias: String,
+        endpoint: String,
+        skin: String,
+        secretB64: String
+    ): String {
+        val json = JSONObject().apply {
+            put("id", bridgeId)
+            put("a", alias)
+            put("ep", endpoint)
+            put("sk", skin)
+            put("k", secretB64)
+        }.toString()
+        val enc = Base64.encodeToString(json.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        return "st1:$enc"
+    }
+
+    fun buildRoomInviteUri(channelId: String, name: String, secretKeyB64: String, endpoint: String?): String {
+        val sb = StringBuilder("mray://room?id=")
+            .append(URLEncoder.encode(channelId, "UTF-8"))
+            .append("&name=").append(URLEncoder.encode(name, "UTF-8"))
+            .append("&key=").append(URLEncoder.encode(secretKeyB64, "UTF-8"))
+        if (!endpoint.isNullOrBlank()) {
+            sb.append("&ep=").append(URLEncoder.encode(endpoint, "UTF-8"))
+        }
+        return sb.toString()
+    }
+
+    fun buildPeerInviteUri(endpoint: String, alias: String): String =
+        "mray://peer?ep=${URLEncoder.encode(endpoint, "UTF-8")}&name=${URLEncoder.encode(alias, "UTF-8")}"
+
+    fun parsePeerOrInvite(
+        rawInput: String,
+        extraSeeds: List<String> = emptyList()
+    ): ParsedMeshInvite? {
+        val trimmed = rawInput.trim()
+        if (trimmed.isBlank()) return null
+
+        // 0. Signatureless Stealth Bridge Token (st1:...)
+        if (trimmed.startsWith("st1:", ignoreCase = true)) {
+            val payload = trimmed.substringAfter(":").trim()
+            val decoded = runCatching {
+                String(Base64.decode(payload, Base64.URL_SAFE or Base64.NO_PADDING), Charsets.UTF_8)
+            }.getOrNull()
+            if (decoded != null) {
+                val j = runCatching { JSONObject(decoded) }.getOrNull()
+                if (j != null) {
+                    val ep = normalizeEndpoint(j.optString("ep"))
+                    val k = j.optString("k")
+                    if (ep != null && k.isNotBlank()) {
+                        return ParsedMeshInvite.BridgeInvite(
+                            bridgeId = j.optString("id").ifBlank { sha256Hex(ep.toByteArray()).take(12) },
+                            alias = j.optString("a").ifBlank { "Freedom Bridge" },
+                            endpoint = ep,
+                            skin = j.optString("sk").ifBlank { "AUTO_ROTATE" },
+                            secretB64 = k
+                        )
+                    }
+                }
+            }
+        }
+
+        // 1. HMAC Time-Rotating Stealth Beacon (e.g., Pixel-a4f9c28103e7b914c8)
+        decodeStealthBluetoothBeacon(trimmed, listOf(DEFAULT_COMMUNITY_SEED) + extraSeeds)?.let { return it }
+
+        // 2. Legacy Compact Bluetooth Device Name Beacon: MR#C0A82B01:12F0
+        Regex("""MR#([0-9A-Fa-f]{8}):([0-9A-Fa-f]{1,4})""").find(trimmed)?.let { m ->
+            val hexIp = m.groupValues[1]
+            val port = m.groupValues[2].toIntOrNull(16) ?: return null
+            val ip = (0 until 4).joinToString(".") { idx ->
+                hexIp.substring(idx * 2, idx * 2 + 2).toInt(16).toString()
+            }
+            return ParsedMeshInvite.PeerEndpoint("$ip:$port", "BT $ip:$port", "BT_BEACON")
+        }
+
+        // 3. Legacy Plain Beacon: MR@192.168.1.5:4848
+        Regex("""MR@([0-9A-Za-z.\[\]:]+):(\d{1,5})""").find(trimmed)?.let { m ->
+            val host = m.groupValues[1]
+            val port = m.groupValues[2].toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+            return ParsedMeshInvite.PeerEndpoint("$host:$port", "BT $host", "BT_BEACON")
+        }
+
+        // 4. mray://room?... invite code
+        if (trimmed.startsWith("mray://room", ignoreCase = true)) {
+            val q = trimmed.substringAfter("?", "")
+            val params = parseQuery(q)
+            val id = params["id"]?.ifBlank { null } ?: return null
+            val name = params["name"]?.ifBlank { null } ?: "Secure Room"
+            val key = params["key"].orEmpty()
+            val ep = params["ep"]?.takeIf { it.contains(":") }
+            return ParsedMeshInvite.RoomInvite(id, name, key, ep)
+        }
+
+        // 5. mray://peer?ep=...
+        if (trimmed.startsWith("mray://peer", ignoreCase = true)) {
+            val q = trimmed.substringAfter("?", "")
+            val params = parseQuery(q)
+            val ep = normalizeEndpoint(params["ep"].orEmpty()) ?: return null
+            val label = params["name"]?.ifBlank { null } ?: ep
+            return ParsedMeshInvite.PeerEndpoint(ep, label, "MANUAL")
+        }
+
+        // 6. Raw ws://host:port or host:port or IP (default port 4848)
+        val ep = normalizeEndpoint(trimmed) ?: return null
+        return ParsedMeshInvite.PeerEndpoint(ep, ep, "MANUAL")
+    }
+
+    fun normalizeEndpoint(raw: String): String? {
+        val s = raw.trim()
+            .removePrefix("ws://")
+            .removePrefix("wss://")
+            .removePrefix("http://")
+            .removePrefix("https://")
+            .substringBefore("/")
+            .trim()
+        if (s.isBlank()) return null
+        if (s.startsWith("[") && s.contains("]")) {
+            return if (s.substringAfter("]").startsWith(":")) s else "$s:4848"
+        }
+        val colonCount = s.count { it == ':' }
+        if (colonCount == 0) {
+            return "$s:4848"
+        }
+        if (colonCount == 1) {
+            val host = s.substringBefore(":")
+            val port = s.substringAfter(":").toIntOrNull()
+            if (host.isNotBlank() && port != null && port in 1..65535) return "$host:$port"
+        }
+        return null
+    }
+
+    private fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key, "HmacSHA256"))
+        return mac.doFinal(data)
+    }
+
+    private fun parseQuery(q: String): Map<String, String> = q.split("&")
+        .mapNotNull { pair ->
+            val idx = pair.indexOf('=')
+            if (idx <= 0) null
+            else URLDecoder.decode(pair.substring(0, idx), "UTF-8") to
+                URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+        }.toMap()
+
+    fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+}

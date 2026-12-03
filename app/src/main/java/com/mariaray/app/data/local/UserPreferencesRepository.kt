@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.mariaray.app.data.model.ChameleonSkin
+import com.mariaray.app.data.model.DesyncMode
 import com.mariaray.app.data.model.RoutingMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -30,7 +32,20 @@ data class UserSettings(
     val githubUser: String = "",
     val githubClientId: String = "",
     val githubLastPublishedUrl: String = "",
-    val customInput: String = ""
+    val customInput: String = "",
+    val meshAlias: String = "",
+    val meshPrivateKeyB64: String = "",
+    val meshPublicKeyB64: String = "",
+    val meshRelayPort: Int = 4848,
+    val meshAutoRelay: Boolean = true,
+    val antiDpiDesyncEnabled: Boolean = true,
+    val preferredSkin: ChameleonSkin = ChameleonSkin.AUTO_ROTATE,
+    val autoEvolveEnabled: Boolean = true,
+    val stealthDiscoveryEnabled: Boolean = true,
+    val pinnedDesyncMode: DesyncMode? = null,
+    val bridgePort: Int = 5858,
+    val autoRefreshProxies: Boolean = false,
+    val autoRefreshIntervalMinutes: Int = 5
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -50,6 +65,19 @@ class UserPreferencesRepository(private val context: Context) {
         val GH_CLIENT_ID = stringPreferencesKey("gh_client_id")
         val GH_LAST_URL = stringPreferencesKey("gh_last_url")
         val CUSTOM_INPUT = stringPreferencesKey("custom_input")
+        val MESH_ALIAS = stringPreferencesKey("mesh_alias")
+        val MESH_PRIV = stringPreferencesKey("mesh_priv")
+        val MESH_PUB = stringPreferencesKey("mesh_pub")
+        val MESH_PORT = intPreferencesKey("mesh_port")
+        val MESH_AUTO_RELAY = booleanPreferencesKey("mesh_auto_relay")
+        val ANTI_DPI_DESYNC = booleanPreferencesKey("anti_dpi_desync")
+        val PREFERRED_SKIN = stringPreferencesKey("preferred_skin")
+        val AUTO_EVOLVE = booleanPreferencesKey("auto_evolve")
+        val STEALTH_DISCOVERY = booleanPreferencesKey("stealth_discovery")
+        val PINNED_DESYNC = stringPreferencesKey("pinned_desync")
+        val BRIDGE_PORT = intPreferencesKey("bridge_port")
+        val AUTO_REFRESH_PROXIES = booleanPreferencesKey("auto_refresh_proxies")
+        val AUTO_REFRESH_INTERVAL_MIN = intPreferencesKey("auto_refresh_interval_min")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { p ->
@@ -70,7 +98,24 @@ class UserPreferencesRepository(private val context: Context) {
             githubUser = p[Keys.GH_USER] ?: "",
             githubClientId = p[Keys.GH_CLIENT_ID] ?: "",
             githubLastPublishedUrl = p[Keys.GH_LAST_URL] ?: "",
-            customInput = p[Keys.CUSTOM_INPUT] ?: ""
+            customInput = p[Keys.CUSTOM_INPUT] ?: "",
+            meshAlias = p[Keys.MESH_ALIAS] ?: "",
+            meshPrivateKeyB64 = p[Keys.MESH_PRIV] ?: "",
+            meshPublicKeyB64 = p[Keys.MESH_PUB] ?: "",
+            meshRelayPort = p[Keys.MESH_PORT] ?: 4848,
+            meshAutoRelay = p[Keys.MESH_AUTO_RELAY] ?: true,
+            antiDpiDesyncEnabled = p[Keys.ANTI_DPI_DESYNC] ?: true,
+            preferredSkin = runCatching {
+                ChameleonSkin.valueOf(p[Keys.PREFERRED_SKIN] ?: ChameleonSkin.AUTO_ROTATE.name)
+            }.getOrDefault(ChameleonSkin.AUTO_ROTATE),
+            autoEvolveEnabled = p[Keys.AUTO_EVOLVE] ?: true,
+            stealthDiscoveryEnabled = p[Keys.STEALTH_DISCOVERY] ?: true,
+            pinnedDesyncMode = p[Keys.PINNED_DESYNC]?.takeIf { it.isNotBlank() }?.let {
+                runCatching { DesyncMode.valueOf(it) }.getOrNull()
+            },
+            bridgePort = p[Keys.BRIDGE_PORT] ?: 5858,
+            autoRefreshProxies = p[Keys.AUTO_REFRESH_PROXIES] ?: false,
+            autoRefreshIntervalMinutes = (p[Keys.AUTO_REFRESH_INTERVAL_MIN] ?: 5).coerceIn(3, 30)
         )
     }
 
@@ -128,5 +173,49 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun saveCustomInput(input: String) {
         context.dataStore.edit { it[Keys.CUSTOM_INPUT] = input }
+    }
+
+    suspend fun saveMeshIdentity(alias: String, privB64: String, pubB64: String) {
+        context.dataStore.edit {
+            it[Keys.MESH_ALIAS] = alias
+            it[Keys.MESH_PRIV] = privB64
+            it[Keys.MESH_PUB] = pubB64
+        }
+    }
+
+    suspend fun setMeshAlias(alias: String) {
+        context.dataStore.edit { it[Keys.MESH_ALIAS] = alias.trim().take(24) }
+    }
+
+    suspend fun setMeshAutoRelay(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.MESH_AUTO_RELAY] = enabled }
+    }
+
+    suspend fun setAntiDpiDesync(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ANTI_DPI_DESYNC] = enabled }
+    }
+
+    suspend fun setPreferredSkin(skin: ChameleonSkin) {
+        context.dataStore.edit { it[Keys.PREFERRED_SKIN] = skin.name }
+    }
+
+    suspend fun setAutoEvolve(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_EVOLVE] = enabled }
+    }
+
+    suspend fun setStealthDiscovery(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.STEALTH_DISCOVERY] = enabled }
+    }
+
+    suspend fun setPinnedDesyncMode(mode: DesyncMode?) {
+        context.dataStore.edit { it[Keys.PINNED_DESYNC] = mode?.name ?: "" }
+    }
+
+    suspend fun setAutoRefreshProxies(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_REFRESH_PROXIES] = enabled }
+    }
+
+    suspend fun setAutoRefreshIntervalMinutes(minutes: Int) {
+        context.dataStore.edit { it[Keys.AUTO_REFRESH_INTERVAL_MIN] = minutes.coerceIn(3, 30) }
     }
 }

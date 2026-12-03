@@ -40,8 +40,8 @@ object MultiSourceHarvester {
             sourceType = "CURATED"
         ),
         SubscriptionSourceEntity(
-            url = "https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/All_Configs_Sub.txt",
-            title = "Epodonios All Configs",
+            url = "https://github.com/Epodonios/v2ray-configs",
+            title = "Epodonios V2Ray Configs",
             sourceType = "CURATED"
         ),
         SubscriptionSourceEntity(
@@ -102,7 +102,7 @@ object MultiSourceHarvester {
             async(Dispatchers.IO) {
                 withTimeoutOrNull(12_000) {
                     if (src.url.contains("t.me/s/")) {
-                        val html = fetchText(src.url)
+                        val (html, _) = fetchText(src.url)
                         if (html.isNotBlank()) collect(html, src.title)
                     } else {
                         fetchUrlExpandingGithub(src.url, src.title, ::collect)
@@ -165,16 +165,28 @@ object MultiSourceHarvester {
         if (SubFetcher.isGithubRepoUrl(url)) {
             val files = SubFetcher.discoverGithubSubUrls(url, client).take(6)
             for (rawUrl in files) {
-                val body = fetchText(rawUrl)
+                val (body, _) = fetchText(rawUrl, suppress404 = true)
                 if (body.isNotBlank()) collect(body, label)
             }
         } else {
-            val body = fetchText(url)
-            if (body.isNotBlank()) collect(body, label)
+            val (body, code) = fetchText(url, suppress404 = url.contains("raw.githubusercontent.com"))
+            if (body.isNotBlank()) {
+                collect(body, label)
+            } else if (code == 404 && url.contains("raw.githubusercontent.com")) {
+                val m = Regex("""raw\.githubusercontent\.com/([^/]+)/([^/]+)/""").find(url)
+                if (m != null) {
+                    val repoUrl = "https://github.com/${m.groupValues[1]}/${m.groupValues[2]}"
+                    val discovered = SubFetcher.discoverGithubSubUrls(repoUrl, client).take(6)
+                    for (rawUrl in discovered) {
+                        val (subBody, _) = fetchText(rawUrl, suppress404 = true)
+                        if (subBody.isNotBlank()) collect(subBody, label)
+                    }
+                }
+            }
         }
     }
 
-    private fun fetchText(url: String): String {
+    private fun fetchText(url: String, suppress404: Boolean = false): Pair<String, Int> {
         val t0 = System.currentTimeMillis()
         return try {
             val req = Request.Builder()
@@ -183,19 +195,21 @@ object MultiSourceHarvester {
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
-                    resp.body?.string().orEmpty()
+                    resp.body?.string().orEmpty() to resp.code
                 } else {
-                    com.mariaray.app.core.diagnostics.CrashAndLogStore.recordSearch(
-                        "Feed", url.take(64), "HTTP_${resp.code}", 0, System.currentTimeMillis() - t0
-                    )
-                    ""
+                    if (!(suppress404 && resp.code == 404)) {
+                        com.mariaray.app.core.diagnostics.CrashAndLogStore.recordSearch(
+                            "Feed", url.take(64), "HTTP_${resp.code}", 0, System.currentTimeMillis() - t0
+                        )
+                    }
+                    "" to resp.code
                 }
             }
         } catch (e: Exception) {
             com.mariaray.app.core.diagnostics.CrashAndLogStore.recordSearch(
                 "Feed", url.take(64), "ERR", 0, System.currentTimeMillis() - t0, e.message.orEmpty()
             )
-            ""
+            "" to 0
         }
     }
 }

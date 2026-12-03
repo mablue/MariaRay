@@ -1,3 +1,9 @@
+import java.net.HttpURLConnection
+import java.net.URI
+import java.util.Properties
+import java.util.zip.GZIPInputStream
+import java.util.zip.ZipInputStream
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -6,9 +12,27 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-val buildNum = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
-val enableAbiSplits = providers.gradleProperty("enableAbiSplits").orNull?.toBoolean() ?: false
-val signingProfile = providers.gradleProperty("signingProfile").orNull ?: "stable"
+val versionProps = Properties().apply {
+    val f = rootProject.file("version.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val verMajor = versionProps.getProperty("major", "2").trim()
+val verMinor = versionProps.getProperty("minor", "0").trim()
+
+val buildNum = (System.getenv("VERSION_CODE")?.toIntOrNull()
+    ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+    ?: 1)
+
+val splitApks = (providers.gradleProperty("splitApks").orNull
+    ?: providers.gradleProperty("enableAbiSplits").orNull)
+    ?.toBoolean() ?: false
+
+val targetStore = providers.gradleProperty("targetStore").orNull ?: "all"
+val signingProfile = providers.gradleProperty("signingProfile").orNull ?: when (targetStore) {
+    "bazaar", "myket" -> "market"
+    "play" -> "play"
+    else -> "stable"
+}
 
 android {
     namespace = "com.mariaray.app"
@@ -19,7 +43,8 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = buildNum
-        versionName = "2.$buildNum"
+        versionName = "$verMajor.$verMinor.$buildNum"
+        buildConfigField("String", "TARGET_STORE", "\"$targetStore\"")
     }
 
     signingConfigs {
@@ -30,22 +55,22 @@ android {
             keyPassword = "android"
         }
         create("stable") {
-            storeFile = file("${rootDir}/signing/mariaray.jks")
-            storePassword = "MariaRay2024!"
+            storeFile = file("${rootDir}/keystore/mariaray.jks")
+            storePassword = file("${rootDir}/keystore/mariaray-keystore-password.txt").readText().trim()
             keyAlias = "mariaray"
-            keyPassword = "MariaRay2024!"
+            keyPassword = file("${rootDir}/keystore/mariaray-keystore-password.txt").readText().trim()
         }
         create("market") {
-            storeFile = file("${rootDir}/signing/mariaray-market.jks")
-            storePassword = "MariaRayMarket2024!"
+            storeFile = file("${rootDir}/keystore/mariaray-market.jks")
+            storePassword = file("${rootDir}/keystore/mariaray-market-password.txt").readText().trim()
             keyAlias = "mariaray_market"
-            keyPassword = "MariaRayMarket2024!"
+            keyPassword = file("${rootDir}/keystore/mariaray-market-password.txt").readText().trim()
         }
         create("play") {
-            storeFile = file("${rootDir}/signing/mariaray-play.jks")
-            storePassword = "MariaRayPlay2024!"
+            storeFile = file("${rootDir}/keystore/mariaray-play.jks")
+            storePassword = file("${rootDir}/keystore/mariaray-play-password.txt").readText().trim()
             keyAlias = "mariaray_play"
-            keyPassword = "MariaRayPlay2024!"
+            keyPassword = file("${rootDir}/keystore/mariaray-play-password.txt").readText().trim()
         }
     }
 
@@ -56,18 +81,22 @@ android {
             signingConfig = signingConfigs.getByName("debugConfig")
         }
         release {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             signingConfig = signingConfigs.getByName(signingProfile)
         }
     }
 
-    if (enableAbiSplits) {
+    if (splitApks) {
         splits {
             abi {
                 isEnable = true
                 reset()
-                include("arm64-v8a", "armeabi-v7a", "x86_64")
+                include("armeabi-v7a", "arm64-v8a", "x86_64")
                 isUniversalApk = true
             }
         }
@@ -77,9 +106,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -88,8 +114,28 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
-            keepDebugSymbols += "**/libxray.so"
-            keepDebugSymbols += "**/libsingbox.so"
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        freeCompilerArgs.add("-Xskip-metadata-version-check")
+    }
+}
+
+if (splitApks) {
+    val abiCodes = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2, "x86_64" to 3)
+    androidComponents {
+        onVariants { variant ->
+            variant.outputs.forEach { output ->
+                val abi = output.filters.find {
+                    it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
+                }?.identifier
+                val baseCode = output.versionCode.orNull ?: buildNum
+                output.versionCode.set(baseCode * 10 + (abiCodes[abi] ?: 0))
+            }
         }
     }
 }
@@ -125,4 +171,166 @@ dependencies {
 
     // Pure-Kotlin/Java QR code bitmap generation
     implementation("com.google.zxing:core:3.5.3")
+
+    // In-process JNI hev-socks5-tunnel bridging VpnService TUN FD to SOCKS5 without CLOEXEC issues
+    implementation("com.zaneschepke:hevtunnel:1.0.1") {
+        exclude(group = "androidx.core")
+        exclude(group = "org.jetbrains.kotlin")
+    }
 }
+
+val skipLocalCoreDownload = providers.gradleProperty("skipLocalCoreDownload").orNull?.toBoolean() ?: false
+
+val ensureArm64Cores by tasks.registering {
+    group = "build setup"
+    description = "Ensures arm64-v8a sing-box and Xray native core binaries are bundled in jniLibs"
+    val jniDir = file("src/main/jniLibs/arm64-v8a")
+    val singBoxOut = File(jniDir, "libsingbox.so")
+    val xrayOut = File(jniDir, "libxray.so")
+
+    onlyIf {
+        !skipLocalCoreDownload &&
+            (!singBoxOut.exists() || singBoxOut.length() < 1_000_000L ||
+                !xrayOut.exists() || xrayOut.length() < 1_000_000L)
+    }
+
+    doLast {
+        jniDir.mkdirs()
+
+        fun openFollowingRedirects(urlStr: String, followAll: Boolean = true): HttpURLConnection {
+            var current = urlStr
+            repeat(6) {
+                val conn = (URI.create(current).toURL().openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 15_000
+                    readTimeout = 45_000
+                    setRequestProperty("User-Agent", "MariaRay-Gradle-CoreSync/2.1")
+                }
+                val code = conn.responseCode
+                if (!followAll && code in 300..399) return conn
+                if (code in listOf(301, 302, 303, 307, 308)) {
+                    val loc = conn.getHeaderField("Location") ?: return conn
+                    conn.disconnect()
+                    current = URI.create(current).resolve(loc).toString()
+                } else {
+                    return conn
+                }
+            }
+            error("Too many redirects for $urlStr")
+        }
+
+        fun resolveLatestTag(repo: String, fallback: String): String {
+            return try {
+                val conn = openFollowingRedirects("https://github.com/$repo/releases/latest", followAll = false)
+                val loc = conn.getHeaderField("Location").orEmpty()
+                conn.disconnect()
+                val tag = loc.substringAfterLast("/tag/", "").trim()
+                tag.ifBlank { fallback }
+            } catch (_: Exception) {
+                fallback
+            }
+        }
+
+        if (!xrayOut.exists() || xrayOut.length() < 1_000_000L) {
+            val xrayTag = resolveLatestTag("XTLS/Xray-core", "v25.3.6")
+            val xrayUrl = "https://github.com/XTLS/Xray-core/releases/download/$xrayTag/Xray-linux-arm64-v8a.zip"
+            logger.lifecycle("MariaRay: Downloading Xray-core ($xrayTag) arm64-v8a...")
+            val conn = openFollowingRedirects(xrayUrl)
+            require(conn.responseCode in 200..299) { "Xray download failed HTTP ${conn.responseCode} from $xrayUrl" }
+            var extracted = false
+            ZipInputStream(conn.inputStream.buffered()).use { zis ->
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    if (!entry.isDirectory && entry.name.substringAfterLast('/') == "xray") {
+                        val tmp = File(jniDir, "libxray.so.tmp")
+                        tmp.outputStream().buffered().use { out -> zis.copyTo(out) }
+                        if (!tmp.renameTo(xrayOut)) {
+                            tmp.copyTo(xrayOut, overwrite = true)
+                            tmp.delete()
+                        }
+                        xrayOut.setExecutable(true, false)
+                        extracted = true
+                        break
+                    }
+                }
+            }
+            conn.disconnect()
+            require(extracted) { "xray binary not found in $xrayUrl" }
+        }
+
+        if (!singBoxOut.exists() || singBoxOut.length() < 1_000_000L) {
+            val sbTag = resolveLatestTag("SagerNet/sing-box", "v1.11.4")
+            val sbVer = sbTag.removePrefix("v")
+            val candidates = listOf(
+                "https://github.com/SagerNet/sing-box/releases/download/$sbTag/sing-box-$sbVer-android-arm64.tar.gz",
+                "https://github.com/SagerNet/sing-box/releases/download/$sbTag/sing-box-$sbVer-linux-arm64.tar.gz"
+            )
+            var extracted = false
+            for (sbUrl in candidates) {
+                val conn = openFollowingRedirects(sbUrl)
+                if (conn.responseCode !in 200..299) {
+                    conn.disconnect()
+                    continue
+                }
+                logger.lifecycle("MariaRay: Downloading sing-box ($sbTag) from $sbUrl...")
+                GZIPInputStream(conn.inputStream.buffered()).use { gzis ->
+                    val header = ByteArray(512)
+                    while (true) {
+                        var readTotal = 0
+                        while (readTotal < 512) {
+                            val r = gzis.read(header, readTotal, 512 - readTotal)
+                            if (r <= 0) break
+                            readTotal += r
+                        }
+                        if (readTotal < 512 || header.all { it == 0.toByte() }) break
+                        val name = String(header, 0, 100, Charsets.US_ASCII).trim('\u0000', ' ')
+                        val sizeStr = String(header, 124, 12, Charsets.US_ASCII).trim('\u0000', ' ')
+                        val size = sizeStr.toLongOrNull(8) ?: 0L
+                        val typeFlag = header[156].toInt().toChar()
+                        val isTarget = (typeFlag == '0' || typeFlag == '\u0000') &&
+                            name.substringAfterLast('/') == "sing-box" && size > 1_000_000L
+
+                        if (isTarget) {
+                            val tmp = File(jniDir, "libsingbox.so.tmp")
+                            tmp.outputStream().buffered().use { out ->
+                                val buf = ByteArray(16 * 1024)
+                                var rem = size
+                                while (rem > 0) {
+                                    val r = gzis.read(buf, 0, minOf(buf.size.toLong(), rem).toInt())
+                                    if (r <= 0) break
+                                    out.write(buf, 0, r)
+                                    rem -= r
+                                }
+                            }
+                            if (!tmp.renameTo(singBoxOut)) {
+                                tmp.copyTo(singBoxOut, overwrite = true)
+                                tmp.delete()
+                            }
+                            singBoxOut.setExecutable(true, false)
+                            extracted = true
+                            break
+                        } else if (size > 0) {
+                            val padded = ((size + 511) / 512) * 512
+                            var rem = padded
+                            val skipBuf = ByteArray(8192)
+                            while (rem > 0) {
+                                val r = gzis.read(skipBuf, 0, minOf(skipBuf.size.toLong(), rem).toInt())
+                                if (r <= 0) break
+                                rem -= r
+                            }
+                        }
+                    }
+                }
+                conn.disconnect()
+                if (extracted) break
+            }
+            require(extracted) { "sing-box binary could not be extracted for $sbTag" }
+        }
+        logger.lifecycle("MariaRay cores ready: libsingbox.so=${singBoxOut.length()}B, libxray.so=${xrayOut.length()}B")
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(ensureArm64Cores)
+}
+

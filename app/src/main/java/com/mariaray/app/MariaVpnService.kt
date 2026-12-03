@@ -12,13 +12,22 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.Process as AndroidProcess
 import androidx.core.app.NotificationCompat
+import com.mariaray.app.core.diagnostics.CrashAndLogStore
 import com.mariaray.app.core.engine.FastFilterEngine
 import com.mariaray.app.core.parser.UnifiedConfigParser
+import com.mariaray.app.core.stealth.AntiDpiDesyncRelay
+import com.mariaray.app.core.stealth.AutoEvolveManager
+import com.mariaray.app.core.stealth.FreedomBridgeTunnelClient
 import com.mariaray.app.data.local.MariaDatabase
 import com.mariaray.app.data.local.ProxyNodeEntity
 import com.mariaray.app.data.local.UserPreferencesRepository
+import com.mariaray.app.data.local.UserSettings
+import com.mariaray.app.data.model.ChameleonSkin
 import com.mariaray.app.data.model.ConnectionStage
+import com.mariaray.app.data.model.CoreType
+import com.mariaray.app.data.model.DesyncMode
 import com.mariaray.app.data.model.PipelineProgress
+import com.mariaray.app.data.model.ProtocolDna
 import com.mariaray.app.data.model.RoutingMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -32,7 +41,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import org.amnezia.awg.hevtunnel.TProxyService
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
 
 class MariaVpnService : VpnService() {
 
@@ -42,6 +55,14 @@ class MariaVpnService : VpnService() {
     private var filterEngine: FastFilterEngine? = null
     private var tunInterface: ParcelFileDescriptor? = null
     private var activeCoreProcess: Process? = null
+    private var activeDesyncRelay: AntiDpiDesyncRelay? = null
+    private var activeBridgeClient: FreedomBridgeTunnelClient? = null
+    private var currentNodeId: String? = null
+    private var currentBridgeId: String? = null
+    private var currentDna: ProtocolDna? = null
+
+    @Volatile
+    private var hevTunnelActive: Boolean = false
 
     private val channelId = "mariaray_vpn_tunnel"
     private val notifId = 2001
@@ -49,8 +70,15 @@ class MariaVpnService : VpnService() {
     companion object {
         const val ACTION_AUTO_CONNECT = "com.mariaray.app.vpn.AUTO_CONNECT"
         const val ACTION_CONNECT_NODE = "com.mariaray.app.vpn.CONNECT_NODE"
+        const val ACTION_CONNECT_BRIDGE = "com.mariaray.app.vpn.CONNECT_BRIDGE"
+        const val ACTION_MUTATE_NOW = "com.mariaray.app.vpn.MUTATE_NOW"
         const val ACTION_DISCONNECT = "com.mariaray.app.vpn.DISCONNECT"
         const val EXTRA_NODE_ID = "node_id"
+        const val EXTRA_BRIDGE_ID = "bridge_id"
+
+        @Volatile
+        var activeSocksPortForBridge: Int = 0
+            private set
 
         private val _progress = MutableStateFlow(PipelineProgress())
         val progress: StateFlow<PipelineProgress> = _progress.asStateFlow()
@@ -122,20 +150,34 @@ class MariaVpnService : VpnService() {
             }
             ACTION_CONNECT_NODE -> {
                 val nodeId = intent.getStringExtra(EXTRA_NODE_ID)
-                goForeground("MariaRay", "Starting secure tunnel...")
-                startConnectSpecific(nodeId)
+                goForeground("MariaRay", "Starting PolyMorph tunnel...")
+                startConnectSpecific(nodeId, forceMutate = false)
+            }
+            ACTION_CONNECT_BRIDGE -> {
+                val bridgeId = intent.getStringExtra(EXTRA_BRIDGE_ID)
+                goForeground("MariaRay", "Connecting Freedom Bridge...")
+                startConnectBridge(bridgeId)
+            }
+            ACTION_MUTATE_NOW -> {
+                goForeground("MariaRay", "Mutating protocol DNA...")
+                when {
+                    currentBridgeId != null -> startConnectBridge(currentBridgeId, forceRotate = true)
+                    currentNodeId != null -> startConnectSpecific(currentNodeId, forceMutate = true)
+                    else -> startAutoConnectPipeline(forceMutate = true)
+                }
             }
             else -> {
                 goForeground("MariaRay", "Auto-discovering fastest proxy...")
-                startAutoConnectPipeline()
+                startAutoConnectPipeline(forceMutate = false)
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun startAutoConnectPipeline() {
+    private fun startAutoConnectPipeline(forceMutate: Boolean = false) {
         pipelineJob?.cancel()
         tearDownTunnelOnly()
+        currentBridgeId = null
         val engine = FastFilterEngine(this).also { filterEngine = it }
 
         pipelineJob = scope.launch {
@@ -156,12 +198,12 @@ class MariaVpnService : VpnService() {
                     return@launch
                 }
 
-                connectNodeInternal(best, prefs.routingMode, prefs.utlsFingerprint, prefs.bypassApps)
+                connectNodeInternal(best, prefs, forceMutate)
             } catch (_: CancellationException) {
                 _progress.value = PipelineProgress(stage = ConnectionStage.IDLE, message = "Disconnected")
                 stopForegroundAndSelf()
             } catch (e: Exception) {
-                com.mariaray.app.core.diagnostics.CrashAndLogStore.recordEvent("VPN", "Auto-connect error", e)
+                CrashAndLogStore.recordEvent("VPN", "Auto-connect error", e)
                 _progress.value = PipelineProgress(
                     stage = ConnectionStage.ERROR,
                     message = e.message ?: "Connection failed"
@@ -171,19 +213,20 @@ class MariaVpnService : VpnService() {
         }
     }
 
-    private fun startConnectSpecific(nodeId: String?) {
+    private fun startConnectSpecific(nodeId: String?, forceMutate: Boolean = false) {
         if (nodeId.isNullOrBlank()) {
-            startAutoConnectPipeline()
+            startAutoConnectPipeline(forceMutate)
             return
         }
         pipelineJob?.cancel()
         tearDownTunnelOnly()
+        currentBridgeId = null
         pipelineJob = scope.launch {
             try {
                 val prefs = UserPreferencesRepository(this@MariaVpnService).settings.first()
                 val node = MariaDatabase.get(this@MariaVpnService).proxyDao().getById(nodeId)
                 if (node == null) {
-                    com.mariaray.app.core.diagnostics.CrashAndLogStore.recordEvent("VPN", "Node not found: $nodeId")
+                    CrashAndLogStore.recordEvent("VPN", "Node not found: $nodeId")
                     _progress.value = PipelineProgress(
                         stage = ConnectionStage.ERROR,
                         message = "Selected proxy no longer exists"
@@ -191,12 +234,12 @@ class MariaVpnService : VpnService() {
                     stopForegroundAndSelf()
                     return@launch
                 }
-                connectNodeInternal(node, prefs.routingMode, prefs.utlsFingerprint, prefs.bypassApps)
+                connectNodeInternal(node, prefs, forceMutate)
             } catch (_: CancellationException) {
                 _progress.value = PipelineProgress(stage = ConnectionStage.IDLE, message = "Disconnected")
                 stopForegroundAndSelf()
             } catch (e: Exception) {
-                com.mariaray.app.core.diagnostics.CrashAndLogStore.recordEvent("VPN", "Connect node error", e)
+                CrashAndLogStore.recordEvent("VPN", "Connect node error", e)
                 _progress.value = PipelineProgress(
                     stage = ConnectionStage.ERROR,
                     message = e.message ?: "Failed to connect node"
@@ -206,35 +249,114 @@ class MariaVpnService : VpnService() {
         }
     }
 
-    private fun connectNodeInternal(
+    private suspend fun connectNodeInternal(
         node: ProxyNodeEntity,
-        routingMode: RoutingMode,
-        utlsFingerprint: String,
-        bypassApps: Set<String>
+        prefs: UserSettings,
+        forceMutate: Boolean
     ) {
+        val autoEvolve = AutoEvolveManager(this)
+        val dna = autoEvolve.selectDna(prefs, forceMutate = forceMutate)
+        currentDna = dna
+        currentNodeId = node.fingerprint
+        currentBridgeId = null
+
+        val dnaSummary = "${dna.skin.badge}•${dna.desyncMode.shortCode}(${dna.splitOffsetBytes}B) [${dna.ispKey}]"
+
         _progress.value = _progress.value.copy(
             stage = ConnectionStage.CONNECTING,
             activeNodeId = node.fingerprint,
             activeNodeName = node.remark,
+            activeDnaSummary = dnaSummary,
             message = "Connecting ${node.protocol} (${node.remark})..."
         )
 
-        val singBoxBin = File(applicationInfo.nativeLibraryDir, "libsingbox.so")
-        if (!singBoxBin.exists() || routingMode == RoutingMode.DIRECT_TEST) {
-            val statusMsg = if (!singBoxBin.exists()) {
-                "Verified ${node.protocol} (${node.pingMs}ms) — bundled core .so needed for system TUN"
-            } else {
-                "Proxy verified (${node.pingMs}ms) • Direct Filter Mode"
+        val singBoxBin = File(applicationInfo.nativeLibraryDir, "libsingbox.so").takeIf { it.exists() && it.length() > 0L }
+        val xrayBin = File(applicationInfo.nativeLibraryDir, "libxray.so").takeIf { it.exists() && it.length() > 0L }
+
+        val (chosenCore, coreBin) = when {
+            node.coreEnum() == CoreType.XRAY && xrayBin != null -> CoreType.XRAY to xrayBin
+            singBoxBin != null -> CoreType.SING_BOX to singBoxBin
+            xrayBin != null -> CoreType.XRAY to xrayBin
+            else -> {
+                val errMsg = "Native proxy cores missing in ${applicationInfo.nativeLibraryDir}"
+                CrashAndLogStore.recordEvent("VPN", errMsg)
+                _progress.value = PipelineProgress(stage = ConnectionStage.ERROR, message = errMsg)
+                stopForegroundAndSelf()
+                return
             }
+        }
+
+        if (prefs.routingMode == RoutingMode.DIRECT_TEST) {
+            val statusMsg = "Verified ${node.protocol} (${node.pingMs}ms) • Direct Test Mode (no TUN)"
+            CrashAndLogStore.recordEvent("VPN", "$statusMsg [$dnaSummary]")
+            autoEvolve.reportOutcome(dna, success = true, latencyMs = node.pingMs.coerceAtLeast(10))
             _progress.value = _progress.value.copy(
                 stage = ConnectionStage.CONNECTED,
                 activeNodeId = node.fingerprint,
                 activeNodeName = node.remark,
+                activeDnaSummary = dnaSummary,
                 connectedSinceMs = System.currentTimeMillis(),
                 message = statusMsg
             )
-            updateNotification("MariaRay Active", "${node.remark} (${node.pingMs}ms)")
+            updateNotification("MariaRay Direct", "${node.remark} (${node.pingMs}ms)")
             startTrafficMonitor()
+            return
+        }
+
+        // Start in-process TCP/TLS Anti-DPI Desync Shield if eligible
+        val parsed = UnifiedConfigParser.parse(node.rawUri)
+        val useDesync = prefs.antiDpiDesyncEnabled &&
+            parsed != null &&
+            UnifiedConfigParser.isTcpDesyncEligible(parsed) &&
+            dna.desyncMode != DesyncMode.OFF
+
+        val (dialHost, dialPort) = if (useDesync && parsed != null) {
+            val relay = AntiDpiDesyncRelay(
+                remoteHost = parsed.host,
+                remotePort = parsed.port,
+                mode = dna.desyncMode,
+                splitOffsetBytes = dna.splitOffsetBytes,
+                jitterMs = dna.jitterMs,
+                protectSocket = { protect(it) },
+                onDpiResetDetected = {
+                    scope.launch {
+                        AutoEvolveManager(this@MariaVpnService).reportOutcome(
+                            dna, success = false, latencyMs = 5000, wasDpiReset = true
+                        )
+                    }
+                }
+            )
+            activeDesyncRelay = relay
+            "127.0.0.1" to relay.start()
+        } else {
+            null to null
+        }
+
+        val socksPort = allocateFreePort() ?: 10808
+        val coreConfigJson = when (chosenCore) {
+            CoreType.SING_BOX -> UnifiedConfigParser.toSingBoxSocksConfig(
+                link = node.rawUri,
+                socksPort = socksPort,
+                defaultFingerprint = prefs.utlsFingerprint,
+                routingMode = prefs.routingMode,
+                overrideHost = dialHost,
+                overridePort = dialPort
+            )
+            CoreType.XRAY -> UnifiedConfigParser.toXrayConfig(
+                link = node.rawUri,
+                socksPort = socksPort,
+                defaultFingerprint = prefs.utlsFingerprint,
+                routingMode = prefs.routingMode,
+                overrideHost = dialHost,
+                overridePort = dialPort
+            )
+        } ?: run {
+            tearDownTunnelOnly()
+            _progress.value = PipelineProgress(
+                stage = ConnectionStage.ERROR,
+                message = "Unsupported protocol config (${node.protocol})"
+            )
+            stopForegroundAndSelf()
             return
         }
 
@@ -247,11 +369,12 @@ class MariaVpnService : VpnService() {
             .addDnsServer("8.8.8.8")
 
         runCatching { builder.addDisallowedApplication(packageName) }
-        bypassApps.forEach { pkg ->
+        prefs.bypassApps.forEach { pkg ->
             runCatching { builder.addDisallowedApplication(pkg) }
         }
 
         val pfd = builder.establish() ?: run {
+            tearDownTunnelOnly()
             _progress.value = PipelineProgress(
                 stage = ConnectionStage.ERROR,
                 message = "VPN permission required or interface busy"
@@ -261,52 +384,224 @@ class MariaVpnService : VpnService() {
         }
         tunInterface = pfd
 
-        val cfgFile = File(cacheDir, "active_tun.json")
-        val tunConfig = UnifiedConfigParser.toSingBoxTunConfig(
-            link = node.rawUri,
-            tunFd = pfd.fd,
-            socksPort = 10808,
-            routingMode = routingMode,
-            defaultFingerprint = utlsFingerprint
-        ) ?: run {
+        val cfgFile = File(cacheDir, "active_core.json")
+        val logFile = File(cacheDir, "active_core.log")
+        cfgFile.writeText(coreConfigJson)
+
+        val proc = try {
+            ProcessBuilder(coreBin.absolutePath, "run", "-c", cfgFile.absolutePath)
+                .redirectErrorStream(true)
+                .redirectOutput(logFile)
+                .start()
+        } catch (e: Exception) {
+            CrashAndLogStore.recordEvent("VPN", "Failed launching ${coreBin.name}", e)
             tearDownTunnelOnly()
             _progress.value = PipelineProgress(
                 stage = ConnectionStage.ERROR,
-                message = "Unsupported protocol config for TUN"
+                message = "Core launch failed: ${e.message}"
+            )
+            stopForegroundAndSelf()
+            return
+        }
+        activeCoreProcess = proc
+
+        if (!waitLocalPort(socksPort, 2200)) {
+            val tailLog = runCatching { logFile.readText().takeLast(320).trim() }.getOrDefault("")
+            CrashAndLogStore.recordEvent("VPN", "${chosenCore.label} did not open SOCKS5 :$socksPort | $tailLog")
+            autoEvolve.reportOutcome(dna, success = false, latencyMs = 4500, wasDpiReset = false)
+            tearDownTunnelOnly()
+            _progress.value = PipelineProgress(
+                stage = ConnectionStage.ERROR,
+                message = "${chosenCore.label} startup failed on :$socksPort"
             )
             stopForegroundAndSelf()
             return
         }
 
-        cfgFile.writeText(tunConfig)
-        activeCoreProcess = ProcessBuilder(singBoxBin.absolutePath, "run", "-c", cfgFile.absolutePath)
-            .redirectErrorStream(true)
-            .redirectOutput(ProcessBuilder.Redirect.to(File("/dev/null")))
-            .start()
+        activeSocksPortForBridge = socksPort
 
+        val hevCfgFile = File(cacheDir, "hev_tunnel.yml")
+        hevCfgFile.writeText(
+            """
+            tunnel:
+              name: tun0
+              mtu: 1500
+              multi-queue: false
+              ipv4: 172.19.0.1
+            socks5:
+              port: $socksPort
+              address: 127.0.0.1
+              udp: 'udp'
+            misc:
+              task-stack-size: 81920
+              log-level: warn
+            """.trimIndent()
+        )
+
+        try {
+            TProxyService.TProxyStartService(hevCfgFile.absolutePath, pfd.fd)
+            hevTunnelActive = true
+        } catch (t: Throwable) {
+            CrashAndLogStore.recordEvent("VPN", "hev-socks5-tunnel JNI start error", t)
+            tearDownTunnelOnly()
+            _progress.value = PipelineProgress(
+                stage = ConnectionStage.ERROR,
+                message = "TUN bridge error: ${t.message}"
+            )
+            stopForegroundAndSelf()
+            return
+        }
+
+        autoEvolve.reportOutcome(dna, success = true, latencyMs = node.pingMs.coerceAtLeast(10))
+        val speedSuffix = if (node.speedKbps > 0.5) " • ${String.format("%.0f", node.speedKbps)} KB/s" else ""
+        CrashAndLogStore.recordEvent("VPN", "TUN active via ${chosenCore.label} (:$socksPort) -> ${node.remark} | $dnaSummary")
         _progress.value = _progress.value.copy(
             stage = ConnectionStage.CONNECTED,
             activeNodeId = node.fingerprint,
             activeNodeName = node.remark,
+            activeDnaSummary = dnaSummary,
             connectedSinceMs = System.currentTimeMillis(),
-            message = "${node.protocol} • ${node.pingMs}ms • ${String.format("%.0f", node.speedKbps)} KB/s"
+            message = "${chosenCore.label} TUN • ${node.protocol} • ${node.pingMs}ms$speedSuffix"
         )
-        updateNotification("MariaRay Connected", "${node.remark} • ${node.protocol}")
+        updateNotification("MariaRay Connected", "${node.remark} • $dnaSummary")
         startTrafficMonitor()
+    }
+
+    private fun startConnectBridge(bridgeId: String?, forceRotate: Boolean = false) {
+        if (bridgeId.isNullOrBlank()) {
+            stopForegroundAndSelf()
+            return
+        }
+        pipelineJob?.cancel()
+        tearDownTunnelOnly()
+        currentNodeId = null
+        currentBridgeId = bridgeId
+
+        pipelineJob = scope.launch {
+            try {
+                val prefs = UserPreferencesRepository(this@MariaVpnService).settings.first()
+                val bridge = MariaDatabase.get(this@MariaVpnService).polymorphDao().getBridgeById(bridgeId)
+                if (bridge == null) {
+                    _progress.value = PipelineProgress(stage = ConnectionStage.ERROR, message = "Freedom Bridge profile not found")
+                    stopForegroundAndSelf()
+                    return@launch
+                }
+
+                val ep = bridge.endpoint
+                val lastColon = ep.lastIndexOf(':')
+                val host = if (lastColon > 0) ep.substring(0, lastColon).removeSurrounding("[", "]") else ep
+                val port = if (lastColon > 0) ep.substring(lastColon + 1).toIntOrNull() ?: 5858 else 5858
+
+                val baseSkin = runCatching { ChameleonSkin.valueOf(bridge.skin) }.getOrDefault(ChameleonSkin.AUTO_ROTATE)
+                val chosenSkin = if (forceRotate || baseSkin == ChameleonSkin.AUTO_ROTATE) {
+                    val pool = ChameleonSkin.concreteSkins()
+                    pool[(System.currentTimeMillis().toInt() and 0x7FFFFFFF) % pool.size]
+                } else baseSkin
+
+                val client = FreedomBridgeTunnelClient(
+                    remoteHost = host,
+                    remotePort = port,
+                    secretB64 = bridge.secretB64,
+                    skinProvider = { chosenSkin },
+                    protectSocket = { protect(it) }
+                )
+                activeBridgeClient = client
+                val socksPort = client.start()
+                activeSocksPortForBridge = socksPort
+
+                val builder = Builder()
+                    .setSession("MariaRay Bridge • ${bridge.alias}")
+                    .setMtu(1500)
+                    .addAddress("172.19.0.1", 30)
+                    .addRoute("0.0.0.0", 0)
+                    .addDnsServer("1.1.1.1")
+                    .addDnsServer("8.8.8.8")
+                runCatching { builder.addDisallowedApplication(packageName) }
+                prefs.bypassApps.forEach { pkg -> runCatching { builder.addDisallowedApplication(pkg) } }
+
+                val pfd = builder.establish() ?: run {
+                    tearDownTunnelOnly()
+                    _progress.value = PipelineProgress(stage = ConnectionStage.ERROR, message = "VPN permission denied")
+                    stopForegroundAndSelf()
+                    return@launch
+                }
+                tunInterface = pfd
+
+                val hevCfgFile = File(cacheDir, "hev_tunnel.yml")
+                hevCfgFile.writeText(
+                    """
+                    tunnel:
+                      name: tun0
+                      mtu: 1500
+                      multi-queue: false
+                      ipv4: 172.19.0.1
+                    socks5:
+                      port: $socksPort
+                      address: 127.0.0.1
+                      udp: 'udp'
+                    misc:
+                      task-stack-size: 81920
+                      log-level: warn
+                    """.trimIndent()
+                )
+                TProxyService.TProxyStartService(hevCfgFile.absolutePath, pfd.fd)
+                hevTunnelActive = true
+
+                val summary = "BRIDGE • ${chosenSkin.badge} -> ${bridge.endpoint}"
+                CrashAndLogStore.recordEvent("BRIDGE_VPN", "Connected via Freedom Bridge '${bridge.alias}' ($summary)")
+                _progress.value = _progress.value.copy(
+                    stage = ConnectionStage.CONNECTED,
+                    activeNodeId = bridge.bridgeId,
+                    activeNodeName = "Bridge: ${bridge.alias}",
+                    activeDnaSummary = summary,
+                    connectedSinceMs = System.currentTimeMillis(),
+                    message = "PolyMorph P2P Bridge active (${chosenSkin.label})"
+                )
+                updateNotification("Freedom Bridge Active", "${bridge.alias} • ${chosenSkin.badge}")
+                startTrafficMonitor()
+            } catch (e: Exception) {
+                CrashAndLogStore.recordEvent("BRIDGE_VPN", "Freedom Bridge connect failed", e)
+                tearDownTunnelOnly()
+                _progress.value = PipelineProgress(stage = ConnectionStage.ERROR, message = e.message ?: "Bridge connection failed")
+                stopForegroundAndSelf()
+            }
+        }
+    }
+
+    private fun allocateFreePort(): Int? = try {
+        ServerSocket(0).use { it.localPort }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun waitLocalPort(port: Int, timeoutMs: Int): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (activeCoreProcess?.isAlive == false) return false
+            try {
+                Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 120) }
+                return true
+            } catch (_: Exception) {
+                Thread.sleep(40)
+            }
+        }
+        return false
     }
 
     private fun startTrafficMonitor() {
         telemetryJob?.cancel()
         telemetryJob = scope.launch {
             val uid = AndroidProcess.myUid()
-            var lastRx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
-            var lastTx = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
+            val initialStats = if (hevTunnelActive) runCatching { TProxyService.TProxyGetStats() }.getOrNull() else null
+            var lastRx = initialStats?.takeIf { it.size >= 4 }?.get(3) ?: TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
+            var lastTx = initialStats?.takeIf { it.size >= 4 }?.get(1) ?: TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
             val history = ArrayDeque<Float>(24)
 
             while (_progress.value.stage == ConnectionStage.CONNECTED) {
                 delay(1000L)
-                val rx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
-                val tx = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
+                val stats = if (hevTunnelActive) runCatching { TProxyService.TProxyGetStats() }.getOrNull() else null
+                val rx = stats?.takeIf { it.size >= 4 }?.get(3) ?: TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
+                val tx = stats?.takeIf { it.size >= 4 }?.get(1) ?: TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
                 val dlBps = (rx - lastRx).coerceAtLeast(0L)
                 val ulBps = (tx - lastTx).coerceAtLeast(0L)
                 lastRx = rx
@@ -326,8 +621,17 @@ class MariaVpnService : VpnService() {
 
     private fun tearDownTunnelOnly() {
         telemetryJob?.cancel()
+        activeSocksPortForBridge = 0
+        if (hevTunnelActive) {
+            runCatching { TProxyService.TProxyStopService() }
+            hevTunnelActive = false
+        }
         runCatching { activeCoreProcess?.destroyForcibly() }
         activeCoreProcess = null
+        runCatching { activeDesyncRelay?.close() }
+        activeDesyncRelay = null
+        runCatching { activeBridgeClient?.close() }
+        activeBridgeClient = null
         runCatching { tunInterface?.close() }
         tunInterface = null
     }
@@ -335,6 +639,9 @@ class MariaVpnService : VpnService() {
     private fun disconnectAll() {
         filterEngine?.stop()
         pipelineJob?.cancel()
+        currentNodeId = null
+        currentBridgeId = null
+        currentDna = null
         tearDownTunnelOnly()
         _progress.value = PipelineProgress(stage = ConnectionStage.IDLE, message = "Tap to auto-discover, filter & connect")
         stopForegroundAndSelf()

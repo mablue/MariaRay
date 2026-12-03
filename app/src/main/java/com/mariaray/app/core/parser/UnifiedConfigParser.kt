@@ -305,10 +305,25 @@ object UnifiedConfigParser {
         )
     }
 
+    fun isTcpDesyncEligible(parsed: ParsedProxy): Boolean {
+        if (parsed.transport.equals("quic", ignoreCase = true)) return false
+        return parsed.protocol in setOf(
+            ProxyProtocol.VLESS,
+            ProxyProtocol.VMESS,
+            ProxyProtocol.TROJAN,
+            ProxyProtocol.SHADOWSOCKS,
+            ProxyProtocol.SSH,
+            ProxyProtocol.SOCKS
+        )
+    }
+
     fun toXrayConfig(
         link: String,
         socksPort: Int,
-        defaultFingerprint: String = "chrome"
+        defaultFingerprint: String = "chrome",
+        routingMode: RoutingMode = RoutingMode.DIRECT_TEST,
+        overrideHost: String? = null,
+        overridePort: Int? = null
     ): String? {
         val parsed = parse(link) ?: return null
         val outbound = when (parsed.protocol) {
@@ -319,6 +334,23 @@ object UnifiedConfigParser {
             ProxyProtocol.SOCKS -> buildXraySocks(parsed, link)
             else -> null
         } ?: return null
+        outbound.put("tag", "proxy")
+        if (!overrideHost.isNullOrBlank() && overridePort != null && overridePort in 1..65535) {
+            val settingsObj = outbound.optJSONObject("settings")
+            settingsObj?.optJSONArray("servers")?.optJSONObject(0)?.apply {
+                put("address", overrideHost)
+                put("port", overridePort)
+            }
+            settingsObj?.optJSONArray("vnext")?.optJSONObject(0)?.apply {
+                put("address", overrideHost)
+                put("port", overridePort)
+            }
+        }
+
+        val outbounds = JSONArray().apply {
+            put(outbound)
+            put(JSONObject().put("protocol", "freedom").put("tag", "direct"))
+        }
 
         val root = JSONObject().apply {
             put("log", JSONObject().put("loglevel", "warning"))
@@ -329,9 +361,45 @@ object UnifiedConfigParser {
                     put("listen", "127.0.0.1")
                     put("protocol", "socks")
                     put("settings", JSONObject().put("auth", "noauth").put("udp", true))
+                    put(
+                        "sniffing",
+                        JSONObject().apply {
+                            put("enabled", true)
+                            put("destOverride", JSONArray(listOf("http", "tls", "quic")))
+                        }
+                    )
                 }
             ))
-            put("outbounds", JSONArray().put(outbound))
+            put("outbounds", outbounds)
+            if (routingMode == RoutingMode.SMART_BYPASS) {
+                put(
+                    "routing",
+                    JSONObject().apply {
+                        put("domainStrategy", "AsIs")
+                        put(
+                            "rules",
+                            JSONArray().put(
+                                JSONObject().apply {
+                                    put("type", "field")
+                                    put(
+                                        "ip",
+                                        JSONArray(
+                                            listOf(
+                                                "10.0.0.0/8",
+                                                "172.16.0.0/12",
+                                                "192.168.0.0/16",
+                                                "127.0.0.0/8",
+                                                "fc00::/7"
+                                            )
+                                        )
+                                    )
+                                    put("outboundTag", "direct")
+                                }
+                            )
+                        )
+                    }
+                )
+            }
         }
         return root.toString()
     }
@@ -339,43 +407,44 @@ object UnifiedConfigParser {
     fun toSingBoxSocksConfig(
         link: String,
         socksPort: Int,
-        defaultFingerprint: String = "chrome"
+        defaultFingerprint: String = "chrome",
+        routingMode: RoutingMode = RoutingMode.DIRECT_TEST,
+        overrideHost: String? = null,
+        overridePort: Int? = null
     ): String? {
         val parsed = parse(link) ?: return null
         val outbound = buildSingBoxOutbound(parsed, defaultFingerprint) ?: return null
+        if (!overrideHost.isNullOrBlank() && overridePort != null && overridePort in 1..65535 &&
+            parsed.protocol != ProxyProtocol.WIREGUARD
+        ) {
+            outbound.put("server", overrideHost)
+            outbound.put("server_port", overridePort)
+        }
         return buildSingBoxRoot(
             outbound = outbound,
             socksPort = socksPort,
-            tunFd = null,
-            routingMode = RoutingMode.DIRECT_TEST
+            isWireGuardEndpoint = parsed.protocol == ProxyProtocol.WIREGUARD,
+            routingMode = routingMode
         )
     }
 
     fun toSingBoxTunConfig(
         link: String,
-        tunFd: Int,
+        @Suppress("UNUSED_PARAMETER") tunFd: Int,
         socksPort: Int,
         routingMode: RoutingMode,
-        defaultFingerprint: String = "chrome"
-    ): String? {
-        val parsed = parse(link) ?: return null
-        val outbound = buildSingBoxOutbound(parsed, defaultFingerprint) ?: return null
-        return buildSingBoxRoot(
-            outbound = outbound,
-            socksPort = socksPort,
-            tunFd = tunFd,
-            routingMode = routingMode
-        )
-    }
+        defaultFingerprint: String = "chrome",
+        overrideHost: String? = null,
+        overridePort: Int? = null
+    ): String? = toSingBoxSocksConfig(link, socksPort, defaultFingerprint, routingMode, overrideHost, overridePort)
 
     private fun buildSingBoxRoot(
         outbound: JSONObject,
         socksPort: Int,
-        tunFd: Int?,
+        isWireGuardEndpoint: Boolean,
         routingMode: RoutingMode
     ): String {
-        val inbounds = JSONArray()
-        inbounds.put(
+        val inbounds = JSONArray().put(
             JSONObject().apply {
                 put("type", "socks")
                 put("tag", "socks-in")
@@ -383,31 +452,19 @@ object UnifiedConfigParser {
                 put("listen_port", socksPort)
             }
         )
-        if (tunFd != null && tunFd > 0) {
-            inbounds.put(
-                JSONObject().apply {
-                    put("type", "tun")
-                    put("tag", "tun-in")
-                    put("interface_name", "tun0")
-                    put("file_descriptor", tunFd)
-                    put("address", JSONArray().put("172.19.0.1/30"))
-                    put("mtu", 1500)
-                    put("auto_route", false)
-                    put("stack", "system")
-                    put("sniff", true)
-                }
-            )
-        }
 
-        val outbounds = JSONArray().apply {
-            put(outbound)
-            put(JSONObject().put("type", "direct").put("tag", "direct"))
-            put(JSONObject().put("type", "dns").put("tag", "dns-out"))
-            put(JSONObject().put("type", "block").put("tag", "block"))
+        val endpoints = JSONArray()
+        val outbounds = JSONArray()
+        if (isWireGuardEndpoint) {
+            endpoints.put(outbound)
+        } else {
+            outbounds.put(outbound)
         }
+        outbounds.put(JSONObject().put("type", "direct").put("tag", "direct"))
 
         val routeRules = JSONArray().apply {
-            put(JSONObject().put("protocol", "dns").put("outbound", "dns-out"))
+            put(JSONObject().put("action", "sniff"))
+            put(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
             if (routingMode == RoutingMode.SMART_BYPASS) {
                 put(JSONObject().put("ip_is_private", true).put("outbound", "direct"))
             }
@@ -424,14 +481,14 @@ object UnifiedConfigParser {
                             put(
                                 JSONObject()
                                     .put("tag", "remote-dns")
-                                    .put("address", "https://1.1.1.1/dns-query")
+                                    .put("type", "udp")
+                                    .put("server", "1.1.1.1")
                                     .put("detour", "proxy")
                             )
                             put(
                                 JSONObject()
                                     .put("tag", "local-dns")
-                                    .put("address", "local")
-                                    .put("detour", "direct")
+                                    .put("type", "local")
                             )
                         }
                     )
@@ -439,13 +496,14 @@ object UnifiedConfigParser {
                 }
             )
             put("inbounds", inbounds)
+            if (endpoints.length() > 0) put("endpoints", endpoints)
             put("outbounds", outbounds)
             put(
                 "route",
                 JSONObject().apply {
                     put("rules", routeRules)
+                    put("default_domain_resolver", "local-dns")
                     put("final", "proxy")
-                    put("auto_detect_interface", true)
                 }
             )
         }
@@ -630,15 +688,20 @@ object UnifiedConfigParser {
         val pubKey = decodeUrlPart(qs["publickey"].orEmpty())
         val address = decodeUrlPart(qs["address"].orEmpty()).split(',').map { it.trim() }.filter { it.isNotEmpty() }
             .ifEmpty { listOf("10.0.0.2/32") }
+        val peer = JSONObject().apply {
+            put("address", parsed.host)
+            put("port", parsed.port)
+            if (pubKey.isNotBlank()) put("public_key", pubKey)
+            put("allowed_ips", JSONArray(listOf("0.0.0.0/0", "::/0")))
+        }
         return JSONObject().apply {
             put("type", "wireguard")
             put("tag", "proxy")
-            put("server", parsed.host)
-            put("server_port", parsed.port)
-            put("local_address", JSONArray(address))
-            put("private_key", privKey)
-            if (pubKey.isNotBlank()) put("peer_public_key", pubKey)
+            put("system", false)
             put("mtu", qs["mtu"]?.toIntOrNull() ?: 1280)
+            put("address", JSONArray(address))
+            put("private_key", privKey)
+            put("peers", JSONArray().put(peer))
         }
     }
 

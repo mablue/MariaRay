@@ -67,6 +67,7 @@ fun HomeScreen(
     settings: UserSettings,
     activeNode: ProxyNodeEntity?,
     verifiedCount: Int,
+    totalProxyCount: Int = verifiedCount,
     sourceCount: Int,
     coreCaps: CoreCapabilities,
     onMainActionClick: () -> Unit,
@@ -74,6 +75,7 @@ fun HomeScreen(
     onOpenProxies: () -> Unit,
     onOpenDiscover: () -> Unit,
     onOpenLiveDebug: () -> Unit,
+    onMutateDna: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showModeMenu by remember { mutableStateOf(false) }
@@ -142,7 +144,7 @@ fun HomeScreen(
                             color = MariaColors.InkPrimary
                         )
                         Text(
-                            text = if (coreCaps.hasAnyCore) "Dual-Core Ready" else "Pre-Flight Filter Mode",
+                            text = if (coreCaps.hasAnyCore) "Dual-Core Ready • TUN" else "Core Missing",
                             style = MaterialTheme.typography.labelSmall,
                             color = MariaColors.InkSecondary
                         )
@@ -305,8 +307,8 @@ fun HomeScreen(
 
             Spacer(Modifier.height(22.dp))
 
-            // Active Connected Node + Service Reachability Badges + Live Sparkline
-            if (activeNode != null && progress.stage == ConnectionStage.CONNECTED) {
+            // Active Connected Node or Freedom Bridge + Service Reachability Badges + Live Sparkline
+            if (progress.stage == ConnectionStage.CONNECTED && (activeNode != null || progress.activeDnaSummary.isNotBlank())) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = MariaColors.SurfaceNavy,
@@ -321,14 +323,18 @@ fun HomeScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = activeNode.remark,
+                                    text = activeNode?.remark ?: (progress.activeNodeName ?: "Freedom Bridge"),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MariaColors.InkPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${activeNode.protocol} • ${activeNode.host}:${activeNode.port} • ${activeNode.pingMs}ms",
+                                    text = if (activeNode != null) {
+                                        "${activeNode.protocol} • ${activeNode.host}:${activeNode.port} • ${activeNode.pingMs}ms"
+                                    } else {
+                                        progress.message
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MariaColors.InkSecondary
                                 )
@@ -338,7 +344,7 @@ fun HomeScreen(
                                 color = MariaColors.ElectricViolet.copy(alpha = 0.2f)
                             ) {
                                 Text(
-                                    text = activeNode.coreEnum().label,
+                                    text = activeNode?.coreEnum()?.label ?: "PolyMorph",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MariaColors.LuminousCyan,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -388,7 +394,47 @@ fun HomeScreen(
                             }
                         }
 
-                        val svcMap = activeNode.serviceMap()
+                        val svcMap = activeNode?.serviceMap().orEmpty()
+                        if (progress.activeDnaSummary.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MariaColors.ObsidianBg,
+                                    border = BorderStroke(1.dp, MariaColors.LuminousCyan.copy(alpha = 0.35f)),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = "DNA: ${progress.activeDnaSummary}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                        color = MariaColors.LuminousCyan,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MariaColors.ElectricViolet.copy(alpha = 0.24f),
+                                    border = BorderStroke(1.dp, MariaColors.ElectricViolet.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .testTag("home_mutate_dna_button")
+                                        .clickable(onClick = onMutateDna)
+                                ) {
+                                    Text(
+                                        text = "Mutate",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MariaColors.InkPrimary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
                         if (svcMap.isNotEmpty()) {
                             Spacer(Modifier.height(12.dp))
                             ServiceReachabilityBadges(serviceMap = svcMap)
@@ -414,12 +460,12 @@ fun HomeScreen(
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(
-                            text = "$verifiedCount",
+                            text = if (verifiedCount > 0) "$verifiedCount" else "$totalProxyCount",
                             style = MaterialTheme.typography.headlineSmall,
                             color = MariaColors.LuminousCyan
                         )
                         Text(
-                            text = "Verified Nodes",
+                            text = if (verifiedCount == 0 && totalProxyCount > 0) "TCP-Alive Nodes" else "Verified Nodes",
                             style = MaterialTheme.typography.labelMedium,
                             color = MariaColors.InkSecondary
                         )

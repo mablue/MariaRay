@@ -55,22 +55,21 @@ enum class SanctionedService(
         expectedTokens = listOf("aistudio", "google", "accounts.google", "<html"),
         acceptedCodes = 200..399
     ),
-    ANDROID_SDK(
-        id = "android_sdk",
-        displayName = "Android SDK",
-        shortBadge = "SDK",
-        probeUrl = "https://dl.google.com/android/repository/repository2-1.xml",
-        expectedCodesOrTokens = null,
-        expectedTokens = listOf("sdk-repository", "xml"),
-        acceptedCodes = 200..299
+    INSTAGRAM(
+        id = "instagram",
+        displayName = "Instagram",
+        shortBadge = "IG",
+        probeUrl = "https://www.instagram.com/accounts/login/",
+        expectedTokens = listOf("instagram", "<html", "<!doctype"),
+        acceptedCodes = 200..399
     ),
-    YOUTUBE(
-        id = "youtube",
-        displayName = "YouTube",
-        shortBadge = "YT",
-        probeUrl = "https://www.youtube.com/generate_204",
-        expectedTokens = emptyList(),
-        acceptedCodes = 204..204
+    WHATSAPP(
+        id = "whatsapp",
+        displayName = "WhatsApp",
+        shortBadge = "WA",
+        probeUrl = "https://web.whatsapp.com/",
+        expectedTokens = listOf("whatsapp", "<html", "<!doctype"),
+        acceptedCodes = 200..399
     ),
     TELEGRAM(
         id = "telegram",
@@ -80,12 +79,29 @@ enum class SanctionedService(
         expectedTokens = listOf("telegram", "tgme"),
         acceptedCodes = 200..399
     ),
+    YOUTUBE(
+        id = "youtube",
+        displayName = "YouTube",
+        shortBadge = "YT",
+        probeUrl = "https://www.youtube.com/generate_204",
+        expectedTokens = emptyList(),
+        acceptedCodes = 204..204
+    ),
     OPENAI(
         id = "openai",
         displayName = "ChatGPT",
         shortBadge = "GPT",
         probeUrl = "https://chatgpt.com/cdn-cgi/trace",
         expectedTokens = listOf("ip=", "loc="),
+        acceptedCodes = 200..299
+    ),
+    ANDROID_SDK(
+        id = "android_sdk",
+        displayName = "Android SDK",
+        shortBadge = "SDK",
+        probeUrl = "https://dl.google.com/android/repository/repository2-1.xml",
+        expectedCodesOrTokens = null,
+        expectedTokens = listOf("sdk-repository", "xml"),
         acceptedCodes = 200..299
     ),
     GITHUB(
@@ -95,6 +111,14 @@ enum class SanctionedService(
         probeUrl = "https://api.github.com/zen",
         expectedTokens = emptyList(),
         acceptedCodes = 200..299
+    ),
+    X_TWITTER(
+        id = "x_twitter",
+        displayName = "X / Twitter",
+        shortBadge = "X",
+        probeUrl = "https://x.com/",
+        expectedTokens = listOf("twitter", "x.com", "<html", "<!doctype"),
+        acceptedCodes = 200..399
     ),
     SPOTIFY(
         id = "spotify",
@@ -151,6 +175,41 @@ enum class ConnectionStage(val label: String) {
     ERROR("Attention needed")
 }
 
+@Serializable
+enum class ChameleonSkin(val label: String, val badge: String) {
+    AUTO_ROTATE("Auto-Rotate All 5", "AUTO"),
+    PURE_NOISE("Pure Entropy Noise", "NOISE"),
+    TLS13_MIMIC("TLS 1.3 Record Mimic", "TLS13"),
+    HTTP2_UPLOAD("HTTP/2 Web Upload", "HTTP2"),
+    QUIC_SHORT("QUIC Short-Header", "QUIC"),
+    DNS_COVERT("DNS Covert Micro", "DNS");
+
+    companion object {
+        fun concreteSkins(): List<ChameleonSkin> =
+            listOf(PURE_NOISE, TLS13_MIMIC, HTTP2_UPLOAD, QUIC_SHORT, DNS_COVERT)
+    }
+}
+
+@Serializable
+enum class DesyncMode(val label: String, val shortCode: String) {
+    OFF("Off (Standard)", "STD"),
+    TLS_SNI_SPLIT("TLS SNI Micro-Split", "SNI"),
+    MULTI_FRAGMENT("Multi-Chunk Fragment", "FRAG"),
+    AGGRESSIVE_JITTER("Aggressive Jitter Split", "JITT")
+}
+
+@Serializable
+data class ProtocolDna(
+    val dnaId: String,
+    val skin: ChameleonSkin,
+    val desyncMode: DesyncMode,
+    val splitOffsetBytes: Int,
+    val minPadBytes: Int,
+    val maxPadBytes: Int,
+    val jitterMs: Int,
+    val ispKey: String = "GLOBAL"
+)
+
 data class PipelineProgress(
     val stage: ConnectionStage = ConnectionStage.IDLE,
     val current: Int = 0,
@@ -158,6 +217,7 @@ data class PipelineProgress(
     val message: String = "Tap to auto-discover, filter & connect",
     val activeNodeId: String? = null,
     val activeNodeName: String? = null,
+    val activeDnaSummary: String = "",
     val downloadBps: Long = 0L,
     val uploadBps: Long = 0L,
     val connectedSinceMs: Long = 0L,

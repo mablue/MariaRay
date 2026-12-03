@@ -127,9 +127,78 @@ class FastFilterEngine(private val context: Context) {
 
         val now = System.currentTimeMillis()
 
-        // If native cores (libsingbox.so / libxray.so) are not bundled in this local debug build,
-        // save TCP-verified nodes cleanly so UI & diagnostics stay informative without failing.
-        if (!caps.hasAnyCore) {
+        // Filter candidates eligible for Stage 2 HTTP verification:
+        // All protocols when dual-core binaries are present, or pure SOCKS/HTTP via JVM fallback.
+        val httpCandidates = if (caps.hasAnyCore) {
+            sortedTcp
+        } else {
+            sortedTcp.filter { runner.canProbeWithoutNativeCore(it.first) }
+        }
+
+        // Stage 2: Strict Anti-DPI HTTP Verification via Dual-Core (or pure-JVM SOCKS/HTTP)
+        val probeDesync = if (settings.antiDpiDesyncEnabled) {
+            settings.pinnedDesyncMode ?: com.mariaray.app.data.model.DesyncMode.TLS_SNI_SPLIT
+        } else {
+            com.mariaray.app.data.model.DesyncMode.OFF
+        }
+        val httpPassed = ConcurrentLinkedQueue<Triple<ParsedProxy, ProbeOutcome, String>>()
+        val httpDone = AtomicInteger(0)
+        val t2 = httpCandidates.size
+
+        if (t2 > 0) {
+            onProgress(
+                PipelineProgress(
+                    stage = ConnectionStage.STAGE_HTTP,
+                    current = 0,
+                    total = t2,
+                    message = if (caps.hasAnyCore) "Running anti-DPI HTTP verification (${probeDesync.shortCode})..." else "Testing SOCKS/HTTP tunnels directly...",
+                    stageStats = stats
+                )
+            )
+
+            coroutineScope {
+                val sem = Semaphore(settings.probeConcurrency)
+                httpCandidates.forEach { (parsed, meta) ->
+                    launch {
+                        sem.withPermit {
+                            if (cancelled) return@withPermit
+                            try {
+                                val outcome = runner.verifyHttpAndSpeed(
+                                    proxy = parsed,
+                                    utlsFingerprint = settings.utlsFingerprint,
+                                    measureSpeed = false,
+                                    desyncMode = probeDesync
+                                )
+                                if (outcome.passed) {
+                                    httpPassed.add(Triple(parsed, outcome, meta.second))
+                                }
+                            } catch (e: Exception) {
+                                com.mariaray.app.core.diagnostics.CrashAndLogStore.recordEvent("FILTER_HTTP", "Probe error for ${parsed.host}:${parsed.port}", e)
+                            }
+                            val n = httpDone.incrementAndGet()
+                            if (n % 5 == 0 || n == t2) {
+                                onProgress(
+                                    PipelineProgress(
+                                        stage = ConnectionStage.STAGE_HTTP,
+                                        current = n,
+                                        total = t2,
+                                        message = "Verified tunnels: ${httpPassed.size} / $n",
+                                        stageStats = stats.copy(httpPassed = httpPassed.size)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (cancelled) throw CancellationException("Stopped by user")
+
+        val sortedHttp = httpPassed.sortedBy { it.second.pingMs }.take(24)
+        stats = stats.copy(httpPassed = httpPassed.size)
+
+        if (sortedHttp.isEmpty() && !caps.hasAnyCore) {
             val tcpOnlyEntities = sortedTcp.map { (parsed, meta) ->
                 ProxyNodeEntity(
                     fingerprint = parsed.fingerprint,
@@ -144,7 +213,7 @@ class FastFilterEngine(private val context: Context) {
                     sourceLabel = meta.second,
                     pingMs = meta.first,
                     speedKbps = 0.0,
-                    isVerified = true,
+                    isVerified = false,
                     servicesJson = ProxyNodeEntity.encodeServices(emptyMap()),
                     lastTestedAt = now
                 )
@@ -152,61 +221,6 @@ class FastFilterEngine(private val context: Context) {
             db.proxyDao().upsertAll(tcpOnlyEntities)
             return@withContext tcpOnlyEntities
         }
-
-        // Stage 2: Strict Anti-DPI HTTP Verification via Dual-Core
-        val httpPassed = ConcurrentLinkedQueue<Triple<ParsedProxy, ProbeOutcome, String>>()
-        val httpDone = AtomicInteger(0)
-        val t2 = sortedTcp.size
-
-        onProgress(
-            PipelineProgress(
-                stage = ConnectionStage.STAGE_HTTP,
-                current = 0,
-                total = t2,
-                message = "Running anti-DPI HTTP verification...",
-                stageStats = stats
-            )
-        )
-
-        coroutineScope {
-            val sem = Semaphore(settings.probeConcurrency)
-            sortedTcp.forEach { (parsed, meta) ->
-                launch {
-                    sem.withPermit {
-                        if (cancelled) return@withPermit
-                        try {
-                            val outcome = runner.verifyHttpAndSpeed(
-                                proxy = parsed,
-                                utlsFingerprint = settings.utlsFingerprint,
-                                measureSpeed = false
-                            )
-                            if (outcome.passed) {
-                                httpPassed.add(Triple(parsed, outcome, meta.second))
-                            }
-                        } catch (e: Exception) {
-                            com.mariaray.app.core.diagnostics.CrashAndLogStore.recordEvent("FILTER_HTTP", "Probe error for ${parsed.host}:${parsed.port}", e)
-                        }
-                        val n = httpDone.incrementAndGet()
-                        if (n % 5 == 0 || n == t2) {
-                            onProgress(
-                                PipelineProgress(
-                                    stage = ConnectionStage.STAGE_HTTP,
-                                    current = n,
-                                    total = t2,
-                                    message = "Verified tunnels: ${httpPassed.size} / $n",
-                                    stageStats = stats.copy(httpPassed = httpPassed.size)
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (cancelled) throw CancellationException("Stopped by user")
-
-        val sortedHttp = httpPassed.sortedBy { it.second.pingMs }.take(24)
-        stats = stats.copy(httpPassed = httpPassed.size)
 
         // Stage 3: Throughput Speed Benchmarking
         val speedPassed = ConcurrentLinkedQueue<Triple<ParsedProxy, ProbeOutcome, String>>()
@@ -232,7 +246,8 @@ class FastFilterEngine(private val context: Context) {
                             val res = runner.verifyHttpAndSpeed(
                                 proxy = parsed,
                                 utlsFingerprint = settings.utlsFingerprint,
-                                measureSpeed = true
+                                measureSpeed = true,
+                                desyncMode = probeDesync
                             )
                             if (res.passed) {
                                 speedPassed.add(Triple(parsed, res, srcLabel))
@@ -354,11 +369,12 @@ class FastFilterEngine(private val context: Context) {
         withContext(Dispatchers.IO) {
             val parsed = com.mariaray.app.core.parser.UnifiedConfigParser.parse(node.rawUri)
                 ?: return@withContext node
-            val svcMap: Map<SanctionedService, ServiceStatus> = if (runner.capabilities().hasAnyCore) {
-                runner.probeSanctionedServices(parsed, utlsFingerprint)
-            } else {
-                emptyMap()
-            }
+            val svcMap: Map<SanctionedService, ServiceStatus> =
+                if (runner.capabilities().hasAnyCore || runner.canProbeWithoutNativeCore(parsed)) {
+                    runner.probeSanctionedServices(parsed, utlsFingerprint)
+                } else {
+                    emptyMap()
+                }
             val updated = node.copy(
                 servicesJson = ProxyNodeEntity.encodeServices(svcMap),
                 lastTestedAt = System.currentTimeMillis()
@@ -366,4 +382,84 @@ class FastFilterEngine(private val context: Context) {
             db.proxyDao().upsert(updated)
             updated
         }
+
+    suspend fun scanUnprobedServicesInBackground(
+        utlsFingerprint: String,
+        maxNodes: Int = 60,
+        onProgress: (scanned: Int, total: Int, lastRemark: String) -> Unit
+    ): Int = withContext(Dispatchers.IO) {
+        val caps = runner.capabilities()
+        val unprobed = db.proxyDao().getUnprobedNodes(limit = maxNodes)
+        val candidates = unprobed.mapNotNull { entity ->
+            val parsed = com.mariaray.app.core.parser.UnifiedConfigParser.parse(entity.rawUri) ?: return@mapNotNull null
+            if (caps.hasAnyCore || runner.canProbeWithoutNativeCore(parsed)) entity to parsed else null
+        }
+        val total = candidates.size
+        if (total == 0) return@withContext 0
+
+        val done = AtomicInteger(0)
+        val sem = Semaphore(2) // Gentle background concurrency so UI & battery stay smooth
+        coroutineScope {
+            candidates.forEach { (entity, parsed) ->
+                launch {
+                    sem.withPermit {
+                        val svcMap = runCatching {
+                            runner.probeSanctionedServices(parsed, utlsFingerprint)
+                        }.getOrDefault(emptyMap())
+                        val anyAccessible = svcMap.values.any { it == ServiceStatus.ACCESSIBLE }
+                        val updated = entity.copy(
+                            isVerified = entity.isVerified || anyAccessible,
+                            servicesJson = ProxyNodeEntity.encodeServices(svcMap),
+                            lastTestedAt = System.currentTimeMillis()
+                        )
+                        db.proxyDao().upsert(updated)
+                        val n = done.incrementAndGet()
+                        onProgress(n, total, entity.remark)
+                    }
+                }
+            }
+        }
+        total
+    }
+
+    /**
+     * Ultra-lightweight re-rank of already discovered/verified proxies.
+     * Does NOT re-harvest sources or spawn cores—only gently TCP/TLS pings cached nodes
+     * (with concurrency=4) so faster healthy nodes rise up and stale/dead ones drop down.
+     */
+    suspend fun refreshCachedVerifiedRanking(maxNodes: Int = 24): Int = withContext(Dispatchers.IO) {
+        val cached = db.proxyDao().getCachedNodesForRerank(limit = maxNodes)
+        if (cached.isEmpty()) return@withContext 0
+
+        val now = System.currentTimeMillis()
+        val updatedQueue = ConcurrentLinkedQueue<ProxyNodeEntity>()
+        val sem = Semaphore(4)
+
+        coroutineScope {
+            cached.forEach { entity ->
+                launch {
+                    sem.withPermit {
+                        val parsed = com.mariaray.app.core.parser.UnifiedConfigParser.parse(entity.rawUri)
+                        val newPing = if (parsed != null) {
+                            runner.tcpAndTlsPreFlight(parsed, timeoutMs = 1500)
+                        } else {
+                            -1
+                        }
+                        updatedQueue.add(
+                            entity.copy(
+                                pingMs = if (newPing > 0) newPing else -1,
+                                lastTestedAt = now
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        val list = updatedQueue.toList()
+        if (list.isNotEmpty()) {
+            db.proxyDao().upsertAll(list)
+        }
+        list.count { it.pingMs > 0 }
+    }
 }

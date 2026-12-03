@@ -66,6 +66,10 @@ fun ProxiesScreen(
     proxies: List<ProxyNodeEntity>,
     activeNodeId: String?,
     recheckingNodeId: String?,
+    coreCaps: com.mariaray.app.core.engine.CoreCapabilities,
+    serviceScanState: com.mariaray.app.ui.ServiceScanState,
+    onScanServices: () -> Unit,
+    onStopScanServices: () -> Unit = {},
     onConnectNode: (ProxyNodeEntity) -> Unit,
     onToggleFavorite: (ProxyNodeEntity) -> Unit,
     onRecheckServices: (ProxyNodeEntity) -> Unit,
@@ -78,6 +82,12 @@ fun ProxiesScreen(
     var selectedService by remember { mutableStateOf<SanctionedService?>(null) }
     var qrNode by remember { mutableStateOf<ProxyNodeEntity?>(null) }
     var editNode by remember { mutableStateOf<ProxyNodeEntity?>(null) }
+
+    val serviceCounts = remember(proxies) {
+        SanctionedService.entries.associateWith { svc ->
+            proxies.count { it.serviceMap()[svc] == ServiceStatus.ACCESSIBLE }
+        }
+    }
 
     val filtered = remember(proxies, searchQuery, selectedService) {
         proxies.filter { node ->
@@ -108,27 +118,138 @@ fun ProxiesScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
                     Text(
                         text = "Proxies (${filtered.size})",
                         style = MaterialTheme.typography.headlineSmall,
-                        color = MariaColors.InkPrimary
+                        color = MariaColors.InkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Service badges show verified access (Gemini, AI Studio, SDK...)",
+                        text = "Icons show verified access (Gemini, IG, WA, TG, AI Studio...)",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MariaColors.InkSecondary
+                        color = MariaColors.InkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(
-                    onClick = onClearAll,
-                    modifier = Modifier.testTag("clear_proxies_button")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (serviceScanState.isScanning) MariaColors.LuminousCyan.copy(alpha = 0.2f)
+                        else MariaColors.ElectricViolet.copy(alpha = 0.22f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (serviceScanState.isScanning) MariaColors.LuminousCyan else MariaColors.ElectricViolet
+                        ),
+                        modifier = Modifier
+                            .widthIn(min = 104.dp)
+                            .testTag("scan_services_button")
+                            .clickable(
+                                onClick = if (serviceScanState.isScanning) onStopScanServices else onScanServices
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            if (serviceScanState.isScanning) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MariaColors.LuminousCyan
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Scan apps",
+                                    tint = MariaColors.LuminousCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = when {
+                                    serviceScanState.isScanning && serviceScanState.total > 0 ->
+                                        "${serviceScanState.scanned}/${serviceScanState.total}"
+                                    serviceScanState.isScanning -> "Probing..."
+                                    else -> "Scan Apps"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MariaColors.InkPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onClearAll,
+                        modifier = Modifier.testTag("clear_proxies_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = "Clear cached proxies",
+                            tint = MariaColors.InkSecondary
+                        )
+                    }
+                }
+            }
+
+            if (!coreCaps.hasAnyCore) {
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MariaColors.AmberWarn.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, MariaColors.AmberWarn.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteSweep,
-                        contentDescription = "Clear cached proxies",
-                        tint = MariaColors.InkSecondary
+                    Text(
+                        text = "Native core .so not found for this device ABI (${android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}). Full VLESS/VMess/Trojan/HY2 probing & TUN require a matching ABI build.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MariaColors.AmberWarn,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                     )
+                }
+            } else {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = serviceScanState.isScanning || serviceScanState.statusText.isNotBlank()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                        Text(
+                            text = serviceScanState.statusText.ifBlank { "Scanning cached proxies..." },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MariaColors.LuminousCyan,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            softWrap = false
+                        )
+                        if (serviceScanState.isScanning) {
+                            Spacer(Modifier.height(4.dp))
+                            if (serviceScanState.total > 0) {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = {
+                                        (serviceScanState.scanned.toFloat() / serviceScanState.total.toFloat())
+                                            .coerceIn(0f, 1f)
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                                    color = MariaColors.LuminousCyan,
+                                    trackColor = MariaColors.SurfaceElevated
+                                )
+                            } else {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                                    color = MariaColors.LuminousCyan,
+                                    trackColor = MariaColors.SurfaceElevated
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -148,7 +269,7 @@ fun ProxiesScreen(
 
             Spacer(Modifier.height(8.dp))
 
-            // Sanctioned Service Filter Chips
+            // Sanctioned & Censored Service Filter Chips with Live Counts
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -158,13 +279,14 @@ fun ProxiesScreen(
                 FilterChip(
                     selected = selectedService == null,
                     onClick = { selectedService = null },
-                    label = { Text("All") },
+                    label = { Text("All (${proxies.size})") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MariaColors.ElectricViolet.copy(alpha = 0.25f),
                         selectedLabelColor = MariaColors.InkPrimary
                     )
                 )
                 SanctionedService.entries.forEach { svc ->
+                    val cnt = serviceCounts[svc] ?: 0
                     FilterChip(
                         selected = selectedService == svc,
                         onClick = {
@@ -177,7 +299,7 @@ fun ProxiesScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                         },
-                        label = { Text(svc.displayName) },
+                        label = { Text("${svc.displayName} ($cnt)") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MariaColors.EmeraldSignal.copy(alpha = 0.22f),
                             selectedLabelColor = MariaColors.InkPrimary
@@ -193,18 +315,46 @@ fun ProxiesScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 24.dp)
+                    ) {
+                        val svcName = selectedService?.displayName
                         Text(
-                            text = "No matching proxies yet",
+                            text = if (svcName != null) "0 verified proxies for $svcName yet" else "No matching proxies yet",
                             style = MaterialTheme.typography.titleMedium,
                             color = MariaColors.InkPrimary
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Tap Connect on Home to auto-discover & verify proxies.",
+                            text = when {
+                                svcName != null && !coreCaps.hasAnyCore ->
+                                    "This local debug APK doesn't bundle libsingbox.so/libxray.so, so only direct SOCKS/HTTP nodes can be tested for $svcName here. Tap Scan Apps or use the GitHub Release APK."
+                                svcName != null && serviceScanState.isScanning ->
+                                    "Scanning cached proxies for $svcName now..."
+                                svcName != null ->
+                                    "Tap Scan Apps to check cached proxies for $svcName."
+                                else -> "Tap Connect on Home to auto-discover & verify proxies."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MariaColors.InkSecondary
                         )
+                        if (svcName != null) {
+                            Spacer(Modifier.height(12.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(
+                                    onClick = if (serviceScanState.isScanning) onStopScanServices else onScanServices
+                                ) {
+                                    Text(
+                                        text = if (serviceScanState.isScanning) "Stop Scan" else "Scan Apps Now",
+                                        color = MariaColors.LuminousCyan
+                                    )
+                                }
+                                TextButton(onClick = { selectedService = null }) {
+                                    Text("Show All (${proxies.size})", color = MariaColors.InkSecondary)
+                                }
+                            }
+                        }
                     }
                 }
             } else {

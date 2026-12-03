@@ -39,9 +39,35 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+import com.mariaray.app.core.mesh.MeshCrypto
+import com.mariaray.app.core.mesh.MeshNetworkManager
+import com.mariaray.app.core.mesh.MeshRelayState
+import com.mariaray.app.core.stealth.AutoEvolveManager
+import com.mariaray.app.data.local.BridgeProfileEntity
+import com.mariaray.app.data.local.MeshChannelEntity
+import com.mariaray.app.data.local.MeshEventEntity
+import com.mariaray.app.data.local.MeshPeerEntity
+import com.mariaray.app.data.local.MutationScoreEntity
+import com.mariaray.app.data.model.ChameleonSkin
+import com.mariaray.app.data.model.DesyncMode
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+
 data class InstalledAppInfo(
     val packageName: String,
     val label: String
+)
+
+data class ServiceScanState(
+    val isScanning: Boolean = false,
+    val scanned: Int = 0,
+    val total: Int = 0,
+    val statusText: String = ""
 )
 
 class MariaViewModel(app: Application) : AndroidViewModel(app) {
@@ -49,6 +75,9 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = UserPreferencesRepository(app)
     private val runner = DualCoreRunner(app)
     private val filterEngine = FastFilterEngine(app)
+    private val meshManager = MeshNetworkManager(app)
+    private var serviceScanJob: Job? = null
+    private var rerankJob: Job? = null
 
     val progress: StateFlow<PipelineProgress> = MariaVpnService.progress
 
@@ -100,13 +129,77 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     val diagSummary: StateFlow<com.mariaray.app.core.diagnostics.DiagnosticsSummary> =
         _diagSummary.asStateFlow()
 
+    private val _serviceScanState = MutableStateFlow(ServiceScanState())
+    val serviceScanState: StateFlow<ServiceScanState> = _serviceScanState.asStateFlow()
+
+    private val _isReranking = MutableStateFlow(false)
+    val isReranking: StateFlow<Boolean> = _isReranking.asStateFlow()
+
+    val meshState: StateFlow<MeshRelayState> = meshManager.state
+    val meshChannels: StateFlow<List<MeshChannelEntity>> = db.meshDao().observeChannels()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val meshPeers: StateFlow<List<MeshPeerEntity>> = db.meshDao().observePeers()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val meshTotalEvents: StateFlow<Int> = db.meshDao().observeTotalEventCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val mutationScores: StateFlow<List<MutationScoreEntity>> = db.polymorphDao().observeRecentScores()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val bridges: StateFlow<List<BridgeProfileEntity>> = db.polymorphDao().observeBridges()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _currentIspKey = MutableStateFlow(AutoEvolveManager(app).detectCurrentIspKey())
+    val currentIspKey: StateFlow<String> = _currentIspKey.asStateFlow()
+
+    private val _selectedMeshChannelId = MutableStateFlow("iran-survive")
+    val selectedMeshChannelId: StateFlow<String> = _selectedMeshChannelId.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val selectedMeshEvents: StateFlow<List<MeshEventEntity>> = _selectedMeshChannelId
+        .flatMapLatest { cid -> db.meshDao().observeEventsForChannel(cid) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
+            val staleEpodonios = "https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/All_Configs_Sub.txt"
+            db.sourceDao().delete(staleEpodonios)
             if (db.sourceDao().getEnabled().isEmpty()) {
                 db.sourceDao().upsertAll(MultiSourceHarvester.DEFAULT_CURATED_SOURCES)
+            } else {
+                val hasEpodoniosRepo = db.sourceDao().getEnabled().any { it.url.contains("Epodonios/v2ray-configs") }
+                if (!hasEpodoniosRepo) {
+                    db.sourceDao().upsertAll(
+                        MultiSourceHarvester.DEFAULT_CURATED_SOURCES.filter { it.url.contains("Epodonios") }
+                    )
+                }
             }
             loadInstalledLauncherApps()
             refreshDiagnosticsSummary()
+            meshManager.ensureInitializedAndMaybeStart()
+        }
+        // Optional lightweight cached proxy re-ranker (strictly OFF by default; never runs full pipeline)
+        viewModelScope.launch {
+            settings
+                .map { it.autoRefreshProxies to it.autoRefreshIntervalMinutes }
+                .distinctUntilChanged()
+                .collectLatest { (enabled, intervalMin) ->
+                    if (!enabled) return@collectLatest
+                    while (true) {
+                        delay(intervalMin.coerceIn(3, 30) * 60_000L)
+                        val stage = progress.value.stage
+                        if ((stage == ConnectionStage.CONNECTED || stage == ConnectionStage.IDLE) &&
+                            proxies.value.isNotEmpty() &&
+                            !_isReranking.value &&
+                            serviceScanJob?.isActive != true
+                        ) {
+                            runCatching {
+                                _isReranking.value = true
+                                filterEngine.refreshCachedVerifiedRanking(maxNodes = 24)
+                            }
+                            _isReranking.value = false
+                        }
+                    }
+                }
         }
     }
 
@@ -141,6 +234,48 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         ContextCompat.startForegroundService(ctx, i)
     }
 
+    fun connectBridge(bridgeId: String) {
+        val ctx = getApplication<Application>()
+        val i = Intent(ctx, MariaVpnService::class.java).apply {
+            action = MariaVpnService.ACTION_CONNECT_BRIDGE
+            putExtra(MariaVpnService.EXTRA_BRIDGE_ID, bridgeId)
+        }
+        ContextCompat.startForegroundService(ctx, i)
+    }
+
+    fun mutateNow() {
+        val ctx = getApplication<Application>()
+        _currentIspKey.value = AutoEvolveManager(ctx).detectCurrentIspKey()
+        if (progress.value.stage == ConnectionStage.CONNECTED) {
+            val i = Intent(ctx, MariaVpnService::class.java).apply {
+                action = MariaVpnService.ACTION_MUTATE_NOW
+            }
+            ContextCompat.startForegroundService(ctx, i)
+            toast("Mutating PolyMorph protocol DNA...")
+        } else {
+            viewModelScope.launch {
+                val dna = AutoEvolveManager(ctx).selectDna(settings.value, forceMutate = true)
+                toast("Next DNA staged: ${dna.skin.badge}•${dna.desyncMode.shortCode} (${dna.ispKey})")
+            }
+        }
+    }
+
+    fun toggleFreedomBridge(enable: Boolean) {
+        if (enable) {
+            meshManager.startFreedomBridge(settings.value.bridgePort) {
+                MariaVpnService.activeSocksPortForBridge.takeIf { it > 0 }
+            }
+            toast("Freedom Bridge server started on :${settings.value.bridgePort}")
+        } else {
+            meshManager.stopFreedomBridge()
+            toast("Freedom Bridge server stopped")
+        }
+    }
+
+    fun deleteBridge(bridgeId: String) {
+        viewModelScope.launch { db.polymorphDao().deleteBridge(bridgeId) }
+    }
+
     fun disconnect() {
         val ctx = getApplication<Application>()
         val i = Intent(ctx, MariaVpnService::class.java).apply {
@@ -168,6 +303,62 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setConcurrency(tcp: Int, probe: Int) {
         viewModelScope.launch { prefs.setConcurrency(tcp, probe) }
+    }
+
+    fun setAntiDpiDesync(enabled: Boolean) {
+        viewModelScope.launch { prefs.setAntiDpiDesync(enabled) }
+    }
+
+    fun setPreferredSkin(skin: ChameleonSkin) {
+        viewModelScope.launch { prefs.setPreferredSkin(skin) }
+    }
+
+    fun setAutoEvolve(enabled: Boolean) {
+        viewModelScope.launch { prefs.setAutoEvolve(enabled) }
+    }
+
+    fun setStealthDiscovery(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setStealthDiscovery(enabled)
+            meshManager.applyStealthDiscovery(enabled)
+        }
+    }
+
+    fun setPinnedDesyncMode(mode: DesyncMode?) {
+        viewModelScope.launch { prefs.setPinnedDesyncMode(mode) }
+    }
+
+    fun setAutoRefreshProxies(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setAutoRefreshProxies(enabled)
+            toast(
+                if (enabled) "Auto-Refresh enabled (lightweight cached re-ranking)"
+                else "Auto-Refresh disabled"
+            )
+        }
+    }
+
+    fun setAutoRefreshIntervalMinutes(minutes: Int) {
+        viewModelScope.launch { prefs.setAutoRefreshIntervalMinutes(minutes) }
+    }
+
+    fun rerankCachedProxiesNow() {
+        if (rerankJob?.isActive == true) return
+        rerankJob = viewModelScope.launch {
+            _isReranking.value = true
+            val alive = runCatching {
+                filterEngine.refreshCachedVerifiedRanking(maxNodes = 24)
+            }.getOrDefault(0)
+            _isReranking.value = false
+            toast(if (alive > 0) "Re-ranked $alive responsive cached proxies" else "No cached proxies to re-rank")
+        }
+    }
+
+    fun clearMutationScores() {
+        viewModelScope.launch {
+            db.polymorphDao().clearScores()
+            toast("Cleared Auto-Evolve ISP scorecard")
+        }
     }
 
     fun toggleRequiredService(serviceId: String) {
@@ -440,6 +631,168 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             db.proxyDao().deleteAll()
             toast("Cleared proxy cache")
+        }
+    }
+
+    fun stopServiceScan() {
+        serviceScanJob?.cancel()
+        serviceScanJob = null
+        _serviceScanState.value = ServiceScanState(isScanning = false, statusText = "")
+    }
+
+    fun startBackgroundServiceScan(silentIfEmpty: Boolean = false) {
+        if (serviceScanJob?.isActive == true) return
+        serviceScanJob = viewModelScope.launch {
+            try {
+                _serviceScanState.value = ServiceScanState(
+                    isScanning = true,
+                    statusText = "Checking unprobed cached proxies..."
+                )
+                val count = filterEngine.scanUnprobedServicesInBackground(
+                    utlsFingerprint = settings.value.utlsFingerprint,
+                    maxNodes = 40
+                ) { scanned, total, remark ->
+                    _serviceScanState.value = ServiceScanState(
+                        isScanning = true,
+                        scanned = scanned,
+                        total = total,
+                        statusText = "Checking $scanned/$total: $remark"
+                    )
+                }
+                _serviceScanState.value = if (count == 0 && !coreCaps.value.hasAnyCore) {
+                    ServiceScanState(
+                        isScanning = false,
+                        statusText = if (silentIfEmpty) "" else "No direct SOCKS/HTTP nodes to probe (Release APK needed for VLESS/VMess/Trojan)"
+                    )
+                } else if (count == 0) {
+                    ServiceScanState(
+                        isScanning = false,
+                        statusText = if (silentIfEmpty) "" else "All cached proxies already checked"
+                    )
+                } else {
+                    ServiceScanState(
+                        isScanning = false,
+                        scanned = count,
+                        total = count,
+                        statusText = "Checked $count proxies"
+                    )
+                }
+                if (!silentIfEmpty && count == 0 && !coreCaps.value.hasAnyCore) {
+                    toast("Pre-flight APK: native .so cores needed for non-SOCKS service checks")
+                }
+                if (_serviceScanState.value.statusText.isNotBlank()) {
+                    delay(3500L)
+                    if (!_serviceScanState.value.isScanning) {
+                        _serviceScanState.value = ServiceScanState()
+                    }
+                }
+            } finally {
+                if (_serviceScanState.value.isScanning) {
+                    _serviceScanState.value = ServiceScanState()
+                }
+            }
+        }
+    }
+
+    // ---- P2P Nostr Mesh Actions ----
+
+    fun selectMeshChannel(channelId: String) {
+        _selectedMeshChannelId.value = channelId
+    }
+
+    fun toggleMeshRelay(enable: Boolean) {
+        viewModelScope.launch {
+            prefs.setMeshAutoRelay(enable)
+            if (enable) meshManager.startRelay(settings.value.meshRelayPort)
+            else meshManager.stopRelay()
+        }
+    }
+
+    fun updateMeshAlias(alias: String) {
+        viewModelScope.launch {
+            meshManager.updateAlias(alias)
+            toast("Node alias updated")
+        }
+    }
+
+    fun syncMeshNow() {
+        viewModelScope.launch(Dispatchers.IO) {
+            meshManager.refreshLocalIps()
+            meshManager.syncAllPeersOnce()
+            withContext(Dispatchers.Main) { toast("Mesh sync completed") }
+        }
+    }
+
+    fun sendMeshMessage(text: String, attachBestProxy: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val proxyUri = if (attachBestProxy) {
+                val best = proxies.value.firstOrNull { it.fingerprint == progress.value.activeNodeId }
+                    ?: proxies.value.firstOrNull { it.isVerified }
+                    ?: proxies.value.firstOrNull()
+                best?.rawUri.orEmpty()
+            } else ""
+            if (attachBestProxy && proxyUri.isBlank()) {
+                withContext(Dispatchers.Main) { toast("No proxy available to share yet") }
+                return@launch
+            }
+            val ok = meshManager.sendMessage(_selectedMeshChannelId.value, text, proxyUri)
+            if (!ok) {
+                withContext(Dispatchers.Main) { toast("Enter a message first") }
+            }
+        }
+    }
+
+    fun createMeshChannel(name: String, isPrivate: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val created = meshManager.createChannel(name, isPrivate)
+            _selectedMeshChannelId.value = created.channelId
+            withContext(Dispatchers.Main) {
+                toast(if (isPrivate) "Created encrypted room: ${created.name}" else "Created channel: ${created.name}")
+            }
+        }
+    }
+
+    fun importMeshInviteOrPeer(raw: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val status = meshManager.importInviteOrPeer(raw)
+            withContext(Dispatchers.Main) { toast(status) }
+        }
+    }
+
+    fun removeMeshPeer(endpoint: String) {
+        viewModelScope.launch(Dispatchers.IO) { meshManager.removePeer(endpoint) }
+    }
+
+    fun buildChannelInviteUri(channel: MeshChannelEntity): String {
+        val ep = meshState.value.primaryEndpoint.takeIf { !it.startsWith("127.") }
+        return MeshCrypto.buildRoomInviteUri(channel.channelId, channel.name, channel.secretKeyB64, ep)
+    }
+
+    fun buildMyPeerInviteUri(): String =
+        MeshCrypto.buildPeerInviteUri(meshState.value.primaryEndpoint, meshState.value.identityAlias)
+
+    fun importMeshProxyAndConnect(uri: String) {
+        viewModelScope.launch {
+            val parsed = UnifiedConfigParser.parse(uri.trim())
+            if (parsed == null) {
+                toast("Invalid proxy link")
+                return@launch
+            }
+            val entity = ProxyNodeEntity(
+                fingerprint = parsed.fingerprint,
+                rawUri = parsed.rawUri,
+                remark = parsed.remark,
+                protocol = parsed.protocol.name,
+                host = parsed.host,
+                port = parsed.port,
+                transport = parsed.transport,
+                security = parsed.security,
+                preferredCore = parsed.preferredCore.name,
+                sourceLabel = "P2P Mesh"
+            )
+            db.proxyDao().upsert(entity)
+            toast("Imported ${entity.remark} from Mesh")
+            connectNode(entity.fingerprint)
         }
     }
 

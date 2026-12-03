@@ -109,11 +109,22 @@ object DebugReport {
         }
 
         // 6. Network & DNS Self-Tests
-        out += test("DNS & TCP Cloudflare Pre-Flight") {
+        out += test("DNS & TCP Multi-Endpoint Pre-Flight") {
             val ip1 = InetAddress.getByName("1.1.1.1").hostAddress
-            val ip2 = InetAddress.getByName("cp.cloudflare.com").hostAddress
-            Socket().use { it.connect(InetSocketAddress("cp.cloudflare.com", 443), 3000) }
-            "1.1.1.1->$ip1, cp.cloudflare.com->$ip2, TCP:443=OK"
+            val ipCf = runCatching { InetAddress.getByName("cp.cloudflare.com").hostAddress }.getOrDefault("err")
+            val ipGh = runCatching { InetAddress.getByName("api.github.com").hostAddress }.getOrDefault("err")
+            val endpoints = listOf("1.1.1.1", "www.gstatic.com", "api.github.com", "cp.cloudflare.com")
+            val results = endpoints.map { host ->
+                val t0 = System.currentTimeMillis()
+                val ok = runCatching {
+                    Socket().use { it.connect(InetSocketAddress(host, 443), 2500) }
+                }.isSuccess
+                val ms = System.currentTimeMillis() - t0
+                if (ok) "$host=${ms}ms" else "$host=TIMEOUT"
+            }
+            val anyReachable = results.any { !it.endsWith("TIMEOUT") }
+            require(anyReachable) { "All TCP:443 endpoints timed out: ${results.joinToString()}" }
+            "DNS(1.1.1.1->$ip1, cf->$ipCf, gh->$ipGh) | TCP:443[${results.joinToString(", ")}]"
         }
 
         out += test("Anti-DPI Direct HTTP Probes") {
@@ -149,11 +160,11 @@ object DebugReport {
             "body=${body.length}B, extractedUris=${configs.size}"
         }
 
-        // 9. Sanctioned Services Direct Baseline Check
-        out += test("Sanctioned Services Direct Baseline") {
+        // 9. Sanctioned & Censored Services Direct Baseline Check
+        out += test("Sanctioned & Social Services Baseline") {
             val c = OkHttpClient.Builder()
                 .connectTimeout(4, TimeUnit.SECONDS).readTimeout(4, TimeUnit.SECONDS).build()
-            val summary = SanctionedService.entries.take(4).joinToString(" | ") { svc ->
+            val summary = SanctionedService.entries.take(6).joinToString(" | ") { svc ->
                 val code = try {
                     c.newCall(Request.Builder().url(svc.probeUrl).build()).execute().use { it.code }
                 } catch (_: Exception) { 0 }
@@ -162,24 +173,118 @@ object DebugReport {
             summary
         }
 
-        // 10. Upstream Core Release Checker Self-Test
+        // 10. P2P Intranet Nostr Crypto, AES-256-GCM Room & BT Beacon Self-Test
+        out += test("P2P Nostr Mesh Crypto & BT Beacon") {
+            val id = com.mariaray.app.core.mesh.MeshCrypto.generateIdentity("TestNode")
+            val secret = com.mariaray.app.core.mesh.MeshCrypto.generateRoomSecret()
+            val cipher = com.mariaray.app.core.mesh.MeshCrypto.encryptText("hello-mesh", secret)
+            val plain = com.mariaray.app.core.mesh.MeshCrypto.decryptText(cipher, secret)
+            val ev = com.mariaray.app.core.mesh.MeshCrypto.createSignedEvent(id, "iran-survive", 44, cipher, true)
+            val verified = com.mariaray.app.core.mesh.MeshCrypto.verifyAndDecodeEvent(org.json.JSONObject(ev.rawJson))
+            val beacon = com.mariaray.app.core.mesh.MeshCrypto.encodeBluetoothBeacon("192.168.43.1", 4848)
+            val decodedBeacon = com.mariaray.app.core.mesh.MeshCrypto.parsePeerOrInvite("Galaxy $beacon")
+            require(plain == "hello-mesh" && verified != null && decodedBeacon is com.mariaray.app.core.mesh.ParsedMeshInvite.PeerEndpoint) {
+                "Mesh self-test failure"
+            }
+            "ecdsa=${verified.eventId.take(8)}, aesGcm=OK, beacon=$beacon->${decodedBeacon.endpoint}"
+        }
+
+        // 11. Upstream Core Release Checker Self-Test
         out += test("Upstream Core Release Checker") {
             val rels = CoreReleaseChecker.checkLatestReleases().getOrThrow()
             rels.joinToString(" | ") { "${it.name}:${it.latestTag}" }
         }
 
-        // 11. VPN Permission & Native Core Exec Check
-        out += test("VPN & Native Core Exec Readiness") {
+        // 12. VPN Permission, JNI TUN Bridge & Native Core Exec Check
+        out += test("VPN, JNI TUN Bridge & Native Core Exec") {
             val vpnReady = VpnService.prepare(context) == null
             val runner = DualCoreRunner(context)
             val caps = runner.capabilities()
-            val nativeProbe = if (caps.hasAnyCore) {
-                val cfg = UnifiedConfigParser.toSingBoxSocksConfig(sampleSs, 25020)
-                "coresPresent=true, singBox=${caps.singBoxPath != null}, cfgOk=${cfg != null}"
-            } else {
-                "coresPresent=false (pre-flight mode; CI bundles jniLibs), vpnPrepared=$vpnReady"
+            val hevStatsOk = runCatching {
+                org.amnezia.awg.hevtunnel.TProxyService.TProxyGetStats() != null
+            }.getOrDefault(false)
+            require(caps.hasAnyCore) { "No native cores found in nativeLibraryDir" }
+            "singBox=${caps.singBoxVersion}, xray=${caps.xrayVersion}, hevTunnelJni=$hevStatsOk, vpnPrepared=$vpnReady"
+        }
+
+        // 13. PolyMorph 5 Chameleon Skins HKDF Round-Trip Self-Test
+        out += test("PolyMorph Protocol Engine (5 Chameleon Skins)") {
+            val secret = com.mariaray.app.core.mesh.MeshCrypto.generateRoomSecret()
+            val nonces = com.mariaray.app.data.model.ChameleonSkin.concreteSkins()
+            val gA = com.mariaray.app.core.stealth.PolyMorphEngine.deriveGrammar(
+                secret, com.mariaray.app.core.stealth.PolyMorphEngine.randomBytes(16),
+                com.mariaray.app.data.model.ChameleonSkin.TLS13_MIMIC
+            )
+            val gB = com.mariaray.app.core.stealth.PolyMorphEngine.deriveGrammar(
+                secret, com.mariaray.app.core.stealth.PolyMorphEngine.randomBytes(16),
+                com.mariaray.app.data.model.ChameleonSkin.TLS13_MIMIC
+            )
+            require(!gA.encKey.contentEquals(gB.encKey)) { "Ephemeral HKDF keys must differ per session" }
+
+            for (skin in nonces) {
+                val n = com.mariaray.app.core.stealth.PolyMorphEngine.randomBytes(16)
+                val clientGrammar = com.mariaray.app.core.stealth.PolyMorphEngine.deriveGrammar(secret, n, skin)
+                val c2s = java.io.ByteArrayOutputStream()
+                com.mariaray.app.core.stealth.PolyMorphEngine.writeClientPrologue(c2s, clientGrammar, secret)
+                val testMsg = "poly-${skin.badge}-ok".toByteArray(Charsets.UTF_8)
+                com.mariaray.app.core.stealth.PolyMorphEngine.writeWireFrame(
+                    c2s, clientGrammar,
+                    com.mariaray.app.core.stealth.PolyMorphFrame(
+                        com.mariaray.app.core.stealth.LogicalOpcode.OPEN_STREAM, 7, 1, testMsg
+                    )
+                )
+                val srvIn = java.io.BufferedInputStream(java.io.ByteArrayInputStream(c2s.toByteArray()))
+                val srvGrammar = com.mariaray.app.core.stealth.PolyMorphEngine.readServerPrologue(srvIn, secret)
+                    ?: error("Demux failed for ${skin.name}")
+                require(srvGrammar.skin == skin) { "Skin mismatch: expected=$skin actual=${srvGrammar.skin}" }
+                val decoded = com.mariaray.app.core.stealth.PolyMorphEngine.readWireFrame(srvIn, srvGrammar, 1)
+                    ?: error("Frame decode failed for ${skin.name}")
+                require(decoded.payload.contentEquals(testMsg)) { "Payload mismatch for ${skin.name}" }
             }
-            nativeProbe
+            "HKDF=unique, skins=${nonces.joinToString(",") { it.badge }} verified"
+        }
+
+        // 14. Anti-DPI SNI Splitter, Stealth Beacon & Auto-Evolve Bandit
+        out += test("Anti-DPI Desync Shield & Auto-Evolve") {
+            val ss = java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
+            val received = java.io.ByteArrayOutputStream()
+            val srvFuture = java.util.concurrent.Executors.newSingleThreadExecutor().submit {
+                ss.use { server ->
+                    server.accept().use { s ->
+                        val b = ByteArray(1024)
+                        while (true) {
+                            val r = s.getInputStream().read(b)
+                            if (r <= 0) break
+                            received.write(b, 0, r)
+                        }
+                    }
+                }
+            }
+            val relay = com.mariaray.app.core.stealth.AntiDpiDesyncRelay(
+                remoteHost = "127.0.0.1",
+                remotePort = ss.localPort,
+                mode = com.mariaray.app.data.model.DesyncMode.TLS_SNI_SPLIT,
+                splitOffsetBytes = 2,
+                jitterMs = 2
+            )
+            val localP = relay.start()
+            val samplePayload = ByteArray(64).apply {
+                this[0] = 0x16; this[1] = 0x03; this[2] = 0x01; this[5] = 0x01
+                for (i in 6 until 64) this[i] = (i and 0x7F).toByte()
+            }
+            Socket("127.0.0.1", localP).use { sock ->
+                sock.getOutputStream().write(samplePayload)
+                sock.getOutputStream().flush()
+            }
+            relay.close()
+            srvFuture.get(3, TimeUnit.SECONDS)
+            require(received.toByteArray().contentEquals(samplePayload)) { "Desync loopback mismatch" }
+
+            val ev = com.mariaray.app.core.stealth.AutoEvolveManager(context)
+            val isp = ev.detectCurrentIspKey()
+            val prefs = UserPreferencesRepository(context).settings.first()
+            val dna = ev.selectDna(prefs, forceMutate = true)
+            "desyncLoopback=64B_OK, isp=$isp, dna=${dna.dnaId}(${dna.skin.badge}/${dna.desyncMode.shortCode})"
         }
 
         val passed = out.count { it.passed }

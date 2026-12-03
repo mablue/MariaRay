@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
@@ -59,6 +61,7 @@ import androidx.navigation.compose.rememberNavController
 import com.mariaray.app.ui.MariaViewModel
 import com.mariaray.app.ui.screens.DiscoverSubScreen
 import com.mariaray.app.ui.screens.HomeScreen
+import com.mariaray.app.ui.screens.MeshScreen
 import com.mariaray.app.ui.screens.ProxiesScreen
 import com.mariaray.app.ui.screens.SettingsDiagnosticsScreen
 import com.mariaray.app.ui.theme.MariaColors
@@ -67,6 +70,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable object HomeRoute
 @Serializable object ProxiesRoute
+@Serializable object MeshRoute
 @Serializable object DiscoverRoute
 @Serializable object SettingsRoute
 
@@ -116,19 +120,38 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
     val installedApps by vm.installedApps.collectAsStateWithLifecycle()
     val recheckingNodeId by vm.recheckingNodeId.collectAsStateWithLifecycle()
     val diagSummary by vm.diagSummary.collectAsStateWithLifecycle()
+    val serviceScanState by vm.serviceScanState.collectAsStateWithLifecycle()
+    val meshState by vm.meshState.collectAsStateWithLifecycle()
+    val meshChannels by vm.meshChannels.collectAsStateWithLifecycle()
+    val selectedMeshChannelId by vm.selectedMeshChannelId.collectAsStateWithLifecycle()
+    val selectedMeshEvents by vm.selectedMeshEvents.collectAsStateWithLifecycle()
+    val meshPeers by vm.meshPeers.collectAsStateWithLifecycle()
+    val meshTotalEvents by vm.meshTotalEvents.collectAsStateWithLifecycle()
+    val bridges by vm.bridges.collectAsStateWithLifecycle()
+    val mutationScores by vm.mutationScores.collectAsStateWithLifecycle()
+    val currentIspKey by vm.currentIspKey.collectAsStateWithLifecycle()
+    val isReranking by vm.isReranking.collectAsStateWithLifecycle()
 
     var pendingNodeConnectId by remember { mutableStateOf<String?>(null) }
+    var pendingBridgeConnectId by remember { mutableStateOf<String?>(null) }
     var showLiveDebug by remember { mutableStateOf(false) }
 
     val vpnLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { res ->
         if (res.resultCode == Activity.RESULT_OK) {
-            val target = pendingNodeConnectId
+            val targetBridge = pendingBridgeConnectId
+            val targetNode = pendingNodeConnectId
+            pendingBridgeConnectId = null
             pendingNodeConnectId = null
-            if (target != null) vm.connectNode(target) else vm.startAutoConnect()
+            when {
+                targetBridge != null -> vm.connectBridge(targetBridge)
+                targetNode != null -> vm.connectNode(targetNode)
+                else -> vm.startAutoConnect()
+            }
         } else {
             pendingNodeConnectId = null
+            pendingBridgeConnectId = null
             vm.toast("VPN permission denied")
         }
     }
@@ -150,15 +173,28 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
         val prep = vm.needsVpnPermission()
         if (prep != null) {
             pendingNodeConnectId = nodeId
+            pendingBridgeConnectId = null
             vpnLauncher.launch(prep)
         } else {
             if (nodeId != null) vm.connectNode(nodeId) else vm.startAutoConnect()
         }
     }
 
+    fun triggerConnectBridge(bridgeId: String) {
+        val prep = android.net.VpnService.prepare(context)
+        if (prep != null) {
+            pendingBridgeConnectId = bridgeId
+            pendingNodeConnectId = null
+            vpnLauncher.launch(prep)
+        } else {
+            vm.connectBridge(bridgeId)
+        }
+    }
+
     val tabs = listOf(
         NavTab(HomeRoute, "Home", Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
         NavTab(ProxiesRoute, "Proxies", Icons.Rounded.Public, Icons.Outlined.Public, "nav_proxies"),
+        NavTab(MeshRoute, "Mesh", Icons.Rounded.Hub, Icons.Outlined.Hub, "nav_mesh"),
         NavTab(DiscoverRoute, "Discover", Icons.Rounded.Explore, Icons.Outlined.Explore, "nav_discover"),
         NavTab(SettingsRoute, "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
     )
@@ -251,12 +287,12 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
                 ) {
                     composable<HomeRoute> {
                         val activeNode = proxies.firstOrNull { it.fingerprint == progress.activeNodeId }
-                            ?: proxies.firstOrNull { it.isVerified }
                         HomeScreen(
                             progress = progress,
                             settings = settings,
                             activeNode = activeNode,
                             verifiedCount = proxies.count { it.isVerified },
+                            totalProxyCount = proxies.size,
                             sourceCount = sources.count { it.enabled },
                             coreCaps = coreCaps,
                             onMainActionClick = {
@@ -266,7 +302,8 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
                             onRoutingModeChange = vm::setRoutingMode,
                             onOpenProxies = { navigateTab(ProxiesRoute) },
                             onOpenDiscover = { navigateTab(DiscoverRoute) },
-                            onOpenLiveDebug = { showLiveDebug = true }
+                            onOpenLiveDebug = { showLiveDebug = true },
+                            onMutateDna = vm::mutateNow
                         )
                     }
                     composable<ProxiesRoute> {
@@ -274,12 +311,42 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
                             proxies = proxies,
                             activeNodeId = progress.activeNodeId,
                             recheckingNodeId = recheckingNodeId,
+                            coreCaps = coreCaps,
+                            serviceScanState = serviceScanState,
+                            onScanServices = { vm.startBackgroundServiceScan(silentIfEmpty = false) },
+                            onStopScanServices = vm::stopServiceScan,
                             onConnectNode = { triggerConnect(it.fingerprint) },
                             onToggleFavorite = vm::toggleFavorite,
                             onRecheckServices = vm::recheckServices,
                             onEditConfig = vm::saveEditedUri,
                             onCopyUri = { vm.copyToClipboard(it, "Config URI copied") },
                             onClearAll = vm::clearProxies
+                        )
+                    }
+                    composable<MeshRoute> {
+                        MeshScreen(
+                            meshState = meshState,
+                            channels = meshChannels,
+                            selectedChannelId = selectedMeshChannelId,
+                            events = selectedMeshEvents,
+                            peers = meshPeers,
+                            bridges = bridges,
+                            totalEventsCount = meshTotalEvents,
+                            onSelectChannel = vm::selectMeshChannel,
+                            onToggleRelay = vm::toggleMeshRelay,
+                            onToggleFreedomBridge = vm::toggleFreedomBridge,
+                            onConnectBridge = { triggerConnectBridge(it) },
+                            onDeleteBridge = vm::deleteBridge,
+                            onSyncNow = vm::syncMeshNow,
+                            onSendMessage = vm::sendMeshMessage,
+                            onCreateChannel = vm::createMeshChannel,
+                            onImportInviteOrPeer = vm::importMeshInviteOrPeer,
+                            onRemovePeer = vm::removeMeshPeer,
+                            onBuildRoomInviteUri = vm::buildChannelInviteUri,
+                            onBuildMyPeerInviteUri = vm::buildMyPeerInviteUri,
+                            onImportProxyAndConnect = { uri -> vm.importMeshProxyAndConnect(uri) },
+                            onUpdateAlias = vm::updateMeshAlias,
+                            onCopy = vm::copyToClipboard
                         )
                     }
                     composable<DiscoverRoute> {
@@ -314,8 +381,21 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
                             diagSummary = diagSummary,
                             debugReport = debugReport,
                             isRunningDebug = isRunningDebug,
+                            currentIspKey = currentIspKey,
+                            mutationScores = mutationScores,
+                            isReranking = isReranking,
                             onSetFingerprint = vm::setUtlsFingerprint,
                             onSetConcurrency = vm::setConcurrency,
+                            onSetAntiDpiDesync = vm::setAntiDpiDesync,
+                            onSetPreferredSkin = vm::setPreferredSkin,
+                            onSetAutoEvolve = vm::setAutoEvolve,
+                            onSetStealthDiscovery = vm::setStealthDiscovery,
+                            onSetPinnedDesyncMode = vm::setPinnedDesyncMode,
+                            onSetAutoRefresh = vm::setAutoRefreshProxies,
+                            onSetAutoRefreshInterval = vm::setAutoRefreshIntervalMinutes,
+                            onRerankNow = vm::rerankCachedProxiesNow,
+                            onMutateNow = vm::mutateNow,
+                            onClearMutationScores = vm::clearMutationScores,
                             onToggleRequiredService = vm::toggleRequiredService,
                             onToggleBypassApp = vm::toggleBypassApp,
                             onCheckCoreReleases = vm::checkCoreReleases,

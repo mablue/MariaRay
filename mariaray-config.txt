@@ -1,0 +1,15 @@
+# MariaRay Store & Release Configuration (dozbin-style)
+RELEASE_KEYSTORE_FILE=keystore/mariaray.jks
+RELEASE_KEY_ALIAS=mariaray
+RELEASE_STORE_PASSWORD=MariaRay2024!
+RELEASE_KEY_PASSWORD=MariaRay2024!
+
+MARKET_KEYSTORE_FILE=keystore/mariaray-market.jks
+MARKET_KEY_ALIAS=mariaray_market
+MARKET_STORE_PASSWORD=MariaRayMarket2024!
+MARKET_KEY_PASSWORD=MariaRayMarket2024!
+
+PLAY_KEYSTORE_FILE=keystore/mariaray-play.jks
+PLAY_KEY_ALIAS=mariaray_play
+PLAY_STORE_PASSWORD=MariaRayPlay2024!
+PLAY_KEY_PASSWORD=MariaRayPlay2024!

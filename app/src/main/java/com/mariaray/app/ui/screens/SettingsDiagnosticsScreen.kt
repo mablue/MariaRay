@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -57,7 +58,10 @@ import androidx.compose.ui.unit.dp
 import com.mariaray.app.core.diagnostics.DiagnosticsSummary
 import com.mariaray.app.core.engine.CoreCapabilities
 import com.mariaray.app.core.github.CoreReleaseInfo
+import com.mariaray.app.data.local.MutationScoreEntity
 import com.mariaray.app.data.local.UserSettings
+import com.mariaray.app.data.model.ChameleonSkin
+import com.mariaray.app.data.model.DesyncMode
 import com.mariaray.app.data.model.SanctionedService
 import com.mariaray.app.ui.InstalledAppInfo
 import com.mariaray.app.ui.components.serviceIcon
@@ -78,8 +82,21 @@ fun SettingsDiagnosticsScreen(
     diagSummary: DiagnosticsSummary,
     debugReport: String,
     isRunningDebug: Boolean,
+    currentIspKey: String,
+    mutationScores: List<MutationScoreEntity>,
+    isReranking: Boolean = false,
     onSetFingerprint: (String) -> Unit,
     onSetConcurrency: (Int, Int) -> Unit,
+    onSetAntiDpiDesync: (Boolean) -> Unit,
+    onSetPreferredSkin: (ChameleonSkin) -> Unit,
+    onSetAutoEvolve: (Boolean) -> Unit,
+    onSetStealthDiscovery: (Boolean) -> Unit,
+    onSetPinnedDesyncMode: (DesyncMode?) -> Unit,
+    onSetAutoRefresh: (Boolean) -> Unit = {},
+    onSetAutoRefreshInterval: (Int) -> Unit = {},
+    onRerankNow: () -> Unit = {},
+    onMutateNow: () -> Unit,
+    onClearMutationScores: () -> Unit,
     onToggleRequiredService: (String) -> Unit,
     onToggleBypassApp: (String) -> Unit,
     onCheckCoreReleases: () -> Unit,
@@ -200,6 +217,184 @@ fun SettingsDiagnosticsScreen(
                             )
                         }
                     }
+                }
+            }
+
+            // 1.5 PolyMorph & Auto-Evolve Lab (On-the-fly Anti-DPI & Chameleon Skins)
+            SectionCard(title = "PolyMorph & Auto-Evolve Lab ($currentIspKey)") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("TCP/TLS Anti-DPI Desync Shield", style = MaterialTheme.typography.bodyMedium, color = MariaColors.InkPrimary)
+                        Text("Slices ClientHello SNI & packets on the fly", style = MaterialTheme.typography.labelSmall, color = MariaColors.InkSecondary)
+                    }
+                    Switch(
+                        checked = settings.antiDpiDesyncEnabled,
+                        onCheckedChange = onSetAntiDpiDesync,
+                        modifier = Modifier.testTag("anti_dpi_desync_switch")
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-Evolve Per-ISP Adaptation", style = MaterialTheme.typography.bodyMedium, color = MariaColors.InkPrimary)
+                        Text("Learns winning wire DNA for cellular/Wi-Fi ISP", style = MaterialTheme.typography.labelSmall, color = MariaColors.InkSecondary)
+                    }
+                    Switch(
+                        checked = settings.autoEvolveEnabled,
+                        onCheckedChange = onSetAutoEvolve,
+                        modifier = Modifier.testTag("auto_evolve_switch")
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Signatureless Stealth Discovery", style = MaterialTheme.typography.bodyMedium, color = MariaColors.InkPrimary)
+                        Text("HMAC time-rotating BT & mDNS tags (no MR#)", style = MaterialTheme.typography.labelSmall, color = MariaColors.InkSecondary)
+                    }
+                    Switch(
+                        checked = settings.stealthDiscoveryEnabled,
+                        onCheckedChange = onSetStealthDiscovery,
+                        modifier = Modifier.testTag("stealth_discovery_switch")
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Text("Chameleon Wire Skin", style = MaterialTheme.typography.labelMedium, color = MariaColors.LuminousCyan)
+                Spacer(Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChameleonSkin.entries.forEach { skin ->
+                        FilterChip(
+                            selected = settings.preferredSkin == skin,
+                            onClick = { onSetPreferredSkin(skin) },
+                            label = { Text(skin.badge) }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text("Desync Strategy", style = MaterialTheme.typography.labelMedium, color = MariaColors.LuminousCyan)
+                Spacer(Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.pinnedDesyncMode == null,
+                        onClick = { onSetPinnedDesyncMode(null) },
+                        label = { Text("Auto-Bandit") }
+                    )
+                    DesyncMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = settings.pinnedDesyncMode == mode,
+                            onClick = { onSetPinnedDesyncMode(mode) },
+                            label = { Text(mode.shortCode) }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onMutateNow,
+                        colors = ButtonDefaults.buttonColors(containerColor = MariaColors.ElectricViolet),
+                        modifier = Modifier.testTag("mutate_protocol_button")
+                    ) {
+                        Text("Mutate Protocol Now", color = MariaColors.InkPrimary)
+                    }
+                    if (mutationScores.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = onClearMutationScores,
+                            modifier = Modifier.testTag("clear_evolve_scores_button")
+                        ) {
+                            Text("Reset ISP Scorecard", color = MariaColors.CoralError)
+                        }
+                    }
+                }
+
+                if (mutationScores.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("Learned ISP Survival Scorecard", style = MaterialTheme.typography.labelMedium, color = MariaColors.EmeraldSignal)
+                    Spacer(Modifier.height(4.dp))
+                    mutationScores.take(5).forEach { row ->
+                        Text(
+                            text = "${row.ispKey}: ${row.skin}/${row.desyncMode}(${row.splitBytes}B) • win ${row.successes}/${row.attempts} • rst ${row.resets} • ${row.avgLatencyMs}ms",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                            color = MariaColors.InkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // 1.8 Lightweight Background Auto-Refresh (Default: OFF)
+            SectionCard(title = "Proxy List Auto-Refresh (Light Mode)") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = "Auto-Refresh Cached Proxies",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MariaColors.InkPrimary
+                        )
+                        Text(
+                            text = "Default: Off. Gently re-pings only initial verified proxies to update ranking without full re-harvest.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MariaColors.InkSecondary
+                        )
+                    }
+                    Switch(
+                        checked = settings.autoRefreshProxies,
+                        onCheckedChange = onSetAutoRefresh,
+                        modifier = Modifier.testTag("auto_refresh_switch")
+                    )
+                }
+
+                if (settings.autoRefreshProxies) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Re-rank Interval",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MariaColors.LuminousCyan
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(3, 5, 10, 15).forEach { mins ->
+                            FilterChip(
+                                selected = settings.autoRefreshIntervalMinutes == mins,
+                                onClick = { onSetAutoRefreshInterval(mins) },
+                                label = { Text("${mins}m") }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onRerankNow,
+                    enabled = !isReranking,
+                    modifier = Modifier.testTag("rerank_cached_button")
+                ) {
+                    if (isReranking) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(
+                        text = if (isReranking) "Re-ranking Cached..." else "Re-rank Cached Proxies Now",
+                        color = MariaColors.LuminousCyan
+                    )
                 }
             }
 

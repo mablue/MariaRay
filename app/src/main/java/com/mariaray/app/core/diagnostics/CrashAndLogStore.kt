@@ -251,8 +251,10 @@ object CrashAndLogStore {
                 if (errLines.isNotEmpty()) {
                     add("[WARN] ${errLines.size} search/network/filter warning(s) logged (last: ${errLines.last().take(110)}).")
                 }
-                if (verified.isEmpty()) {
-                    add("[INFO] No verified proxies cached yet; run 1-Tap Connect or Self-Test.")
+                if (verified.isEmpty() && proxies.isEmpty()) {
+                    add("[INFO] No proxies cached yet; run 1-Tap Connect or Self-Test.")
+                } else if (verified.isEmpty() && proxies.isNotEmpty()) {
+                    add("[INFO] ${proxies.size} TCP-alive node(s) cached (HTTP/Speed verification requires native cores or direct SOCKS/HTTP nodes).")
                 }
             }.ifEmpty { listOf("[OK] No blockers detected; all active subsystems healthy.") }
 
@@ -269,6 +271,7 @@ object CrashAndLogStore {
                 appendLine("Stage: ${progress.stage.name} (${progress.current}/${progress.total}) — ${progress.message}")
                 appendLine("Stats: harvested=${progress.stageStats.harvested}, tcp=${progress.stageStats.tcpPassed}, http=${progress.stageStats.httpPassed}, speed=${progress.stageStats.speedPassed}, svc=${progress.stageStats.serviceChecked}")
                 appendLine("Active Node: ${progress.activeNodeName ?: "None"} (id=${progress.activeNodeId ?: "-"})")
+                appendLine("Active DNA: ${progress.activeDnaSummary.ifBlank { "Standard" }}")
                 appendLine("Throughput: DL=${progress.downloadBps / 1024} KB/s | UL=${progress.uploadBps / 1024} KB/s")
                 appendLine()
                 appendLine(buildDeviceInfoText(context).trimEnd())
@@ -278,13 +281,14 @@ object CrashAndLogStore {
                 appendLine("xray: exists=${xrFile.exists()}, exec=${xrFile.canExecute()}, size=${xrFile.length()}B, ver=${coreCaps.xrayVersion}")
                 appendLine()
                 appendLine("── Proxies, Services & Sources Snapshot ──")
-                appendLine("Total Cached: ${proxies.size} | Verified: ${verified.size} | Favorites: ${proxies.count { it.isFavorite }}")
+                appendLine("Total Cached: ${proxies.size} | HTTP-Verified: ${verified.size} | TCP-Alive: ${proxies.count { it.pingMs > 0 }} | Favorites: ${proxies.count { it.isFavorite }}")
                 appendLine("By Protocol: $byProto")
                 appendLine("Service Unlocks: $unlockedSummary")
                 appendLine("Sources: ${sources.count { it.enabled }}/${sources.size} enabled")
                 appendLine()
                 appendLine("── Active User Options ──")
                 appendLine("routing=${settings.routingMode.name}, uTLS=${settings.utlsFingerprint}, tcpConc=${settings.tcpConcurrency}, probeConc=${settings.probeConcurrency}")
+                appendLine("polyMorph: antiDpi=${settings.antiDpiDesyncEnabled}, skin=${settings.preferredSkin.name}, autoEvolve=${settings.autoEvolveEnabled}, stealthDisc=${settings.stealthDiscoveryEnabled}, pinnedDesync=${settings.pinnedDesyncMode?.name ?: "AUTO"}")
                 appendLine("requiredServices=${settings.requiredServices}, bypassApps=${settings.bypassApps.size}, github=${settings.githubUser.ifBlank { "none" }}")
                 appendLine()
                 if (latestSelfTest.isNotBlank()) {

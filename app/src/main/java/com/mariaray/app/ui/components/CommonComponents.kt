@@ -33,6 +33,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -40,10 +43,10 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
@@ -268,11 +271,14 @@ fun CircularConnectRing(
 fun serviceIcon(service: SanctionedService): ImageVector = when (service) {
     SanctionedService.GEMINI -> Icons.Rounded.AutoAwesome
     SanctionedService.AI_STUDIO -> Icons.Rounded.Psychology
-    SanctionedService.ANDROID_SDK -> Icons.Rounded.DeveloperMode
+    SanctionedService.INSTAGRAM -> Icons.Rounded.PhotoCamera
+    SanctionedService.WHATSAPP -> Icons.AutoMirrored.Rounded.Chat
+    SanctionedService.TELEGRAM -> Icons.AutoMirrored.Rounded.Send
     SanctionedService.YOUTUBE -> Icons.Rounded.PlayCircle
-    SanctionedService.TELEGRAM -> Icons.Rounded.Send
     SanctionedService.OPENAI -> Icons.Rounded.Bolt
+    SanctionedService.ANDROID_SDK -> Icons.Rounded.DeveloperMode
     SanctionedService.GITHUB -> Icons.Rounded.Code
+    SanctionedService.X_TWITTER -> Icons.Rounded.AlternateEmail
     SanctionedService.SPOTIFY -> Icons.Rounded.MusicNote
 }
 
@@ -302,12 +308,14 @@ fun ServiceReachabilityBadges(
         return
     }
 
+    val sortedItems = items.sortedByDescending { it.second == ServiceStatus.ACCESSIBLE }
+
     FlowRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        items.forEach { (service, status) ->
+        sortedItems.forEach { (service, status) ->
             val unlocked = status == ServiceStatus.ACCESSIBLE
             val bg = if (unlocked) MariaColors.EmeraldSignal.copy(alpha = 0.14f)
             else MariaColors.CoralError.copy(alpha = 0.10f)
