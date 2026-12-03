@@ -163,6 +163,15 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
         run: |
           set -euo pipefail
+          GW="./gradlew"
+          if [ ! -x "$GW" ]; then
+            if [ -f "./gradlew" ]; then
+              chmod +x ./gradlew
+            else
+              GW="gradle"
+            fi
+          fi
+
           MAJOR=$(grep '^major=' version.properties | cut -d= -f2 | tr -d '[:space:]')
           MINOR=$(grep '^minor=' version.properties | cut -d= -f2 | tr -d '[:space:]')
           VER="${MAJOR}.${MINOR}.${{ github.run_number }}"
@@ -174,7 +183,7 @@ jobs:
 
           echo "=== 1) Cafe Bazaar Split Release APKs (minified + unique ABI versionCodes) ==="
           rm -rf app/build/outputs/apk/release
-          ./gradlew :app:assembleRelease -PsplitApks=true -PtargetStore=bazaar --no-daemon --build-cache --rerun-tasks --stacktrace
+          "$GW" :app:assembleRelease -PsplitApks=true -PtargetStore=bazaar --no-daemon --build-cache --rerun-tasks --stacktrace
           shopt -s nullglob
           for f in app/build/outputs/apk/release/app-*-release.apk; do
             base=$(basename "$f")
@@ -186,7 +195,7 @@ jobs:
 
           echo "=== 2) Myket Split Release APKs (minified + unique ABI versionCodes) ==="
           rm -rf app/build/outputs/apk/release
-          ./gradlew :app:assembleRelease -PsplitApks=true -PtargetStore=myket --no-daemon --build-cache --rerun-tasks --stacktrace
+          "$GW" :app:assembleRelease -PsplitApks=true -PtargetStore=myket --no-daemon --build-cache --rerun-tasks --stacktrace
           for f in app/build/outputs/apk/release/app-*-release.apk; do
             base=$(basename "$f")
             abi=$(echo "$base" | sed -E 's/^app-(.+)-release\.apk$/\1/')
@@ -195,7 +204,7 @@ jobs:
           done
 
           echo "=== 3) Cafe Bazaar Android App Bundle (.aab) ==="
-          ./gradlew :app:bundleRelease -PtargetStore=bazaar --no-daemon --build-cache --stacktrace
+          "$GW" :app:bundleRelease -PtargetStore=bazaar --no-daemon --build-cache --stacktrace
           AAB_BAZAAR="dist-release/mariaray-${VER}-${SHA}-bazaar.aab"
           cp app/build/outputs/bundle/release/app-release.aab "$AAB_BAZAAR"
 
@@ -223,12 +232,12 @@ jobs:
           cp "${BIN_FILES[0]}" "dist-release/mariaray-${VER}-${SHA}-bazaar.bin"
 
           echo "=== 5) Google Play Android App Bundle (.aab) ==="
-          ./gradlew :app:bundleRelease -PtargetStore=play --no-daemon --build-cache --stacktrace
+          "$GW" :app:bundleRelease -PtargetStore=play --no-daemon --build-cache --stacktrace
           cp app/build/outputs/bundle/release/app-release.aab "dist-release/mariaray-${VER}-${SHA}-play.aab"
 
           echo "=== 6) Universal All-Stores Sideload APK ==="
           rm -rf app/build/outputs/apk/release
-          ./gradlew :app:assembleRelease -PtargetStore=all --no-daemon --build-cache --rerun-tasks --stacktrace
+          "$GW" :app:assembleRelease -PtargetStore=all --no-daemon --build-cache --rerun-tasks --stacktrace
           cp app/build/outputs/apk/release/app-release.apk "dist-release/mariaray-${VER}-${SHA}-universal-release.apk"
 
           (cd dist-release && sha256sum *.apk *.aab *.bin > SHA256SUMS.txt)
