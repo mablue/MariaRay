@@ -34,28 +34,36 @@ object RelaySocketBuilders {
         }
     }
 
-    fun buildDirectClient(connectTimeoutSec: Long = 8L): OkHttpClient =
+    private const val RELAY_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+    fun buildDirectClient(connectTimeoutSec: Long = 6L): OkHttpClient =
         OkHttpClient.Builder()
             .dns(ipv4FirstDns)
+            .addInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header("User-Agent", RELAY_USER_AGENT)
+                    .build()
+                chain.proceed(req)
+            }
             .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(8, TimeUnit.SECONDS)
-            .pingInterval(25, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
             .build()
 
-    fun buildSocks5RemoteDnsClient(socksPort: Int, connectTimeoutSec: Long = 8L): OkHttpClient {
+    fun buildSocks5RemoteDnsClient(socksPort: Int, connectTimeoutSec: Long = 6L): OkHttpClient {
         val remoteDns = object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
-                // Keep direct numeric IPs as-is; map domains to synthetic 198.18.x.y so OkHttp
-                // skips local DNS completely and forwards the real domain via SOCKS5 ATYP=0x03.
-                val seq = syntheticCounter.getAndIncrement() and 0xFFFF
-                val b2 = (seq shr 8) and 0xFF
-                val b3 = (seq and 0xFF).coerceAtLeast(1)
+                // Map domains to synthetic ring slots in 198.18.1..16.y so OkHttp skips local DNS
+                // completely and forwards the real domain via SOCKS5 ATYP=0x03 without clearing active maps.
+                val slot = (syntheticCounter.getAndIncrement() and 0x0FFF)
+                val b2 = 1 + ((slot shr 8) and 0x0F)
+                val b3 = (slot and 0xFF).coerceAtLeast(1)
                 val ipBytes = byteArrayOf(198.toByte(), 18, b2.toByte(), b3.toByte())
                 val addr = InetAddress.getByAddress(hostname, ipBytes)
                 val key = addr.hostAddress
                 if (!key.isNullOrBlank()) {
-                    if (syntheticHostMap.size > 512) syntheticHostMap.clear()
                     syntheticHostMap[key] = hostname
                 }
                 return listOf(addr)
@@ -65,10 +73,16 @@ object RelaySocketBuilders {
             .proxy(Proxy.NO_PROXY)
             .dns(remoteDns)
             .socketFactory(Socks5RemoteDnsSocketFactory(socksPort))
+            .addInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header("User-Agent", RELAY_USER_AGENT)
+                    .build()
+                chain.proceed(req)
+            }
             .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(8, TimeUnit.SECONDS)
-            .pingInterval(25, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
             .build()
     }
 

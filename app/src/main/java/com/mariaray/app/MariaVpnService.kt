@@ -577,12 +577,13 @@ class MariaVpnService : VpnService() {
     private fun waitLocalPort(port: Int, timeoutMs: Int): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
+            if (Thread.currentThread().isInterrupted) return false
             if (activeCoreProcess?.isAlive == false) return false
             try {
                 Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 120) }
                 return true
             } catch (_: Exception) {
-                Thread.sleep(40)
+                if (runCatching { Thread.sleep(35) }.isFailure) return false
             }
         }
         return false
@@ -619,8 +620,9 @@ class MariaVpnService : VpnService() {
         }
     }
 
+    @Synchronized
     private fun tearDownTunnelOnly() {
-        telemetryJob?.cancel()
+        runCatching { telemetryJob?.cancel() }
         activeSocksPortForBridge = 0
         if (hevTunnelActive) {
             runCatching { HevTunnelBridge.stopService() }

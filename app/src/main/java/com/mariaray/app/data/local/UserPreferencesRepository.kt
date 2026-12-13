@@ -52,7 +52,8 @@ data class UserSettings(
     val autoRefreshIntervalMinutes: Int = 5,
     val proxySortConfig: ProxySortConfig = ProxySortConfig(),
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
-    val customMeshRelays: List<String> = emptyList()
+    val customMeshRelays: List<String> = emptyList(),
+    val sourcesSeeded: Boolean = false
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -88,6 +89,7 @@ class UserPreferencesRepository(private val context: Context) {
         val PROXY_SORT_CONFIG = stringPreferencesKey("proxy_sort_config")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val CUSTOM_MESH_RELAYS = stringPreferencesKey("custom_mesh_relays")
+        val SOURCES_SEEDED = booleanPreferencesKey("sources_seeded")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { p ->
@@ -134,7 +136,8 @@ class UserPreferencesRepository(private val context: Context) {
             } ?: AppLanguage.SYSTEM,
             customMeshRelays = p[Keys.CUSTOM_MESH_RELAYS]?.let { raw ->
                 runCatching { Json.decodeFromString<List<String>>(raw) }.getOrNull()
-            } ?: emptyList()
+            } ?: emptyList(),
+            sourcesSeeded = p[Keys.SOURCES_SEEDED] ?: false
         )
     }
 
@@ -264,5 +267,9 @@ class UserPreferencesRepository(private val context: Context) {
             val updated = current.filterNot { it.equals(url, ignoreCase = true) }
             prefs[Keys.CUSTOM_MESH_RELAYS] = Json.encodeToString(updated)
         }
+    }
+
+    suspend fun markSourcesSeeded() {
+        context.dataStore.edit { it[Keys.SOURCES_SEEDED] = true }
     }
 }

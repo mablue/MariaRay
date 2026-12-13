@@ -1,11 +1,12 @@
 package com.mariaray.app
 
+import com.mariaray.app.core.harvest.SubscriptionContentParser
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 
 object SubFetcher {
-    val SCHEMES = listOf("ss://", "vmess://", "vless://", "trojan://")
+    val SCHEMES = listOf("ss://", "vmess://", "vless://", "trojan://", "hy2://", "hysteria2://", "tuic://", "wg://", "wireguard://")
 
     fun decodeB64(s: String): String? = try {
         var t = s.replace('-', '+').replace('_', '/')
@@ -20,23 +21,33 @@ object SubFetcher {
             when {
                 isGithubRepoUrl(line) -> {
                     for (u in discoverGithubSubUrls(line, client)) {
-                        try { out += parseSubscription(fetch(u, client)) } catch (_: Exception) {}
+                        try {
+                            val body = fetch(u, client)
+                            out += SubscriptionContentParser.classifyAndParse(body, "GITHUB", explicitSingleImport = true)
+                                .proxies.map { it.rawUri }
+                        } catch (_: Exception) {}
                     }
                 }
                 line.startsWith("http://") || line.startsWith("https://") -> {
-                    try { out += parseSubscription(fetch(line, client)) } catch (_: Exception) {}
+                    try {
+                        val body = fetch(line, client)
+                        out += SubscriptionContentParser.classifyAndParse(body, "URL", explicitSingleImport = true)
+                            .proxies.map { it.rawUri }
+                    } catch (_: Exception) {}
                 }
-                SCHEMES.any { line.startsWith(it) } -> out += line
+                SCHEMES.any { line.startsWith(it, ignoreCase = true) } -> out += line
                 else -> {
-                    val dec = decodeB64(line)
-                    if (dec != null && SCHEMES.any { dec.contains(it) }) out += parseSubscription(dec)
+                    out += SubscriptionContentParser.classifyAndParse(line, "INLINE", explicitSingleImport = true)
+                        .proxies.map { it.rawUri }
                 }
             }
         }
         return out.distinct()
     }
 
-    fun parseSubscriptionText(body: String): List<String> = parseSubscription(body)
+    fun parseSubscriptionText(body: String): List<String> =
+        SubscriptionContentParser.classifyAndParse(body, "TEXT", explicitSingleImport = true)
+            .proxies.map { it.rawUri }
 
     fun isGithubRepoUrl(url: String): Boolean {
         if (url.contains("raw.githubusercontent.com")) return false
@@ -51,6 +62,7 @@ object SubFetcher {
             val user = m.groupValues[1]
             val repo = m.groupValues[2].removeSuffix(".git")
 
+            // Try common default branches directly if /repos fails or rate-limits
             var branch = "main"
             try {
                 val infoReq = Request.Builder()
@@ -60,54 +72,79 @@ object SubFetcher {
                     .build()
                 client.newCall(infoReq).execute().use { resp ->
                     if (resp.isSuccessful) {
-                        val body = resp.body?.string() ?: ""
-                        branch = JSONObject(body).optString("default_branch", "main")
+                        val body = SubscriptionContentParser.readResponseBounded(resp, 128 * 1024)
+                        branch = JSONObject(body).optString("default_branch", "main").ifBlank { "main" }
                     }
                 }
             } catch (_: Exception) {}
 
-            val treeReq = Request.Builder()
-                .url("https://api.github.com/repos/$user/$repo/git/trees/$branch?recursive=1")
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "MariaRay")
-                .build()
+            val treeUrls = listOf(branch, "master").distinct()
             val subs = mutableListOf<String>()
-            client.newCall(treeReq).execute().use { resp ->
-                if (!resp.isSuccessful) return emptyList()
-                val body = resp.body?.string() ?: return emptyList()
-                val tree = JSONObject(body).optJSONArray("tree") ?: return emptyList()
-                for (i in 0 until tree.length()) {
-                    val item = tree.getJSONObject(i)
-                    if (item.optString("type") != "blob") continue
-                    val path = item.optString("path", "")
-                    if (path.isBlank()) continue
-                    if (!looksLikeSubFile(path)) continue
-                    subs.add("https://raw.githubusercontent.com/$user/$repo/$branch/$path")
+            for (b in treeUrls) {
+                val treeReq = Request.Builder()
+                    .url("https://api.github.com/repos/$user/$repo/git/trees/$b?recursive=1")
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "MariaRay")
+                    .build()
+                var gotTree = false
+                client.newCall(treeReq).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val body = SubscriptionContentParser.readResponseBounded(resp, 512 * 1024)
+                    val tree = JSONObject(body).optJSONArray("tree") ?: return@use
+                    gotTree = true
+                    for (i in 0 until tree.length()) {
+                        val item = tree.optJSONObject(i) ?: continue
+                        if (item.optString("type") != "blob") continue
+                        val path = item.optString("path", "")
+                        if (path.isBlank()) continue
+                        val size = item.optLong("size", 0L)
+                        if (size > 2_000_000L) continue
+                        if (!looksLikeSubFile(path)) continue
+                        subs.add("https://raw.githubusercontent.com/$user/$repo/$b/$path")
+                    }
                 }
+                if (gotTree) break
             }
-            subs.take(15)
+            // Prioritize Clash YAML, Sing-Box JSON, and Sub files near repo root
+            subs.sortedBy { p ->
+                val depth = p.count { it == '/' }
+                val low = p.lowercase()
+                val bonus = when {
+                    low.contains("sub") || low.contains("clash") || low.contains("mihomo") || low.contains("sing") -> 0
+                    low.endsWith(".yaml") || low.endsWith(".yml") || low.endsWith(".txt") -> 1
+                    else -> 2
+                }
+                depth * 10 + bonus
+            }.take(16)
         } catch (_: Exception) { emptyList() }
     }
 
     private fun looksLikeSubFile(path: String): Boolean {
         val lower = path.lowercase()
-        if (!lower.endsWith(".txt") && !lower.endsWith(".json")) return false
-        if (lower.contains("/.")) return false
-        if (lower.contains("readme") || lower.contains("license") || lower.contains("package")) return false
-        if (lower.contains("node_modules")) return false
-        val tokens = listOf("sub", "config", "proxy", "v2ray", "vmess", "vless", "trojan", "shadowsocks", "xray", "all", "nodes", "free")
+        val fileName = lower.substringAfterLast('/')
+        if (lower.contains("/.") || fileName.startsWith(".")) return false
+        if (lower.contains("readme") || lower.contains("license") || lower.contains("package") ||
+            lower.contains("contributing") || lower.contains("changelog") || lower.contains("node_modules") ||
+            lower.endsWith(".md") || lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".svg") ||
+            lower.endsWith(".py") || lower.endsWith(".js") || lower.endsWith(".ts") || lower.endsWith(".sh")
+        ) return false
+
+        val supportedExt = lower.endsWith(".txt") || lower.endsWith(".yaml") || lower.endsWith(".yml") ||
+            lower.endsWith(".json") || lower.endsWith(".conf") || lower.endsWith(".list") || !fileName.contains('.')
+
+        if (!supportedExt) return false
+
+        val tokens = listOf(
+            "sub", "clash", "mihomo", "sing", "v2ray", "vmess", "vless",
+            "trojan", "shadowsocks", "xray", "hysteria", "tuic", "nodes",
+            "proxy", "proxies", "config", "all", "free", "eternity"
+        )
         if (tokens.any { lower.contains(it) }) return true
-        return lower.count { it == '/' } <= 2 && lower.endsWith(".txt")
+        return lower.count { it == '/' } <= 2 && (lower.endsWith(".txt") || lower.endsWith(".yaml") || lower.endsWith(".yml"))
     }
 
     private fun fetch(url: String, client: OkHttpClient): String {
         val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build()
-        client.newCall(req).execute().use { return it.body?.string() ?: "" }
-    }
-
-    private fun parseSubscription(body: String): List<String> {
-        val t = body.trim()
-        val lines = if (!t.contains("://")) (decodeB64(t) ?: t).lines() else t.lines()
-        return lines.map { it.trim() }.filter { l -> SCHEMES.any { l.startsWith(it) } }
+        return client.newCall(req).execute().use { SubscriptionContentParser.readResponseBounded(it) }
     }
 }

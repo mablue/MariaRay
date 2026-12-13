@@ -215,7 +215,9 @@ fun SettingsDiagnosticsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.htmlUrl)))
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.htmlUrl)))
+                                }
                             }
                     ) {
                         Row(

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -273,6 +274,7 @@ fun CircularConnectRing(
 
 fun serviceIcon(service: SanctionedService): ImageVector = when (service) {
     SanctionedService.GEMINI -> Icons.Rounded.AutoAwesome
+    SanctionedService.AI_STUDIO -> Icons.Rounded.SmartToy
     SanctionedService.COLAB -> Icons.Rounded.Science
     SanctionedService.KAGGLE -> Icons.Rounded.Insights
     SanctionedService.HUGGINGFACE -> Icons.Rounded.Psychology

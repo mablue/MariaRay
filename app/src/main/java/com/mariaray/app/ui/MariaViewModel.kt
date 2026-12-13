@@ -21,6 +21,7 @@ import com.mariaray.app.core.github.CoreReleaseInfo
 import com.mariaray.app.core.github.DeviceCodeInfo
 import com.mariaray.app.core.github.GitHubPublisher
 import com.mariaray.app.core.harvest.MultiSourceHarvester
+import com.mariaray.app.core.harvest.SubscriptionContentParser
 import com.mariaray.app.core.parser.UnifiedConfigParser
 import com.mariaray.app.data.local.MariaDatabase
 import com.mariaray.app.data.local.ProxyNodeEntity
@@ -57,6 +58,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 
@@ -171,15 +173,12 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val staleEpodonios = "https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/All_Configs_Sub.txt"
             db.sourceDao().delete(staleEpodonios)
-            if (db.sourceDao().getEnabled().isEmpty()) {
-                db.sourceDao().upsertAll(MultiSourceHarvester.DEFAULT_CURATED_SOURCES)
-            } else {
-                val hasEpodoniosRepo = db.sourceDao().getEnabled().any { it.url.contains("Epodonios/v2ray-configs") }
-                if (!hasEpodoniosRepo) {
-                    db.sourceDao().upsertAll(
-                        MultiSourceHarvester.DEFAULT_CURATED_SOURCES.filter { it.url.contains("Epodonios") }
-                    )
+            val currentPrefs = prefs.settings.first()
+            if (!currentPrefs.sourcesSeeded) {
+                if (db.sourceDao().getEnabled().isEmpty()) {
+                    db.sourceDao().upsertAll(MultiSourceHarvester.DEFAULT_CURATED_SOURCES)
                 }
+                prefs.markSourcesSeeded()
             }
             loadInstalledLauncherApps()
             refreshDiagnosticsSummary()
@@ -434,12 +433,15 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun importRawInput(input: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             prefs.saveCustomInput(input)
-            val uris = UnifiedConfigParser.extractAllUris(input)
-            if (uris.isNotEmpty()) {
-                val entities = uris.mapNotNull { u ->
-                    val p = UnifiedConfigParser.parse(u) ?: return@mapNotNull null
+            val classified = SubscriptionContentParser.classifyAndParse(
+                rawBody = input,
+                sourceHint = "INLINE",
+                explicitSingleImport = true
+            )
+            if (classified.proxies.isNotEmpty()) {
+                val entities = classified.proxies.take(600).map { p ->
                     ProxyNodeEntity(
                         fingerprint = p.fingerprint,
                         rawUri = p.rawUri,
@@ -450,16 +452,20 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                         transport = p.transport,
                         security = p.security,
                         preferredCore = p.preferredCore.name,
-                        sourceLabel = "Imported"
+                        sourceLabel = "Imported (${classified.kind.name})"
                     )
                 }
-                db.proxyDao().upsertAll(entities)
-                toast("Imported ${entities.size} configs")
+                entities.chunked(150).forEach { batch ->
+                    db.proxyDao().upsertAll(batch)
+                }
+                withContext(Dispatchers.Main) {
+                    toast("Imported ${entities.size} configs (${classified.reason})")
+                }
             } else if (input.trim().startsWith("http")) {
                 addSource(input.trim(), "Custom Subscription", "CUSTOM")
-                toast("Saved subscription URL")
+                withContext(Dispatchers.Main) { toast("Saved subscription URL") }
             } else {
-                toast("Saved input for next auto-filter")
+                withContext(Dispatchers.Main) { toast("Saved input for next auto-filter") }
             }
         }
     }
@@ -488,10 +494,23 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { db.sourceDao().delete(url) }
     }
 
+    fun clearAllSources() {
+        viewModelScope.launch {
+            db.sourceDao().deleteAll()
+            toast("Cleared all feeds — next connect will search live first")
+        }
+    }
+
     fun runAdvancedSearch(query: String) {
         viewModelScope.launch {
             _isSearching.value = true
-            runCatching { MultiSourceHarvester.advancedSearch(query) }
+            runCatching {
+                MultiSourceHarvester.advancedSearch(
+                    query = query,
+                    context = getApplication(),
+                    utlsFingerprint = settings.value.utlsFingerprint
+                )
+            }
                 .onSuccess { _searchResults.value = it }
                 .onFailure { toast("Search error: ${it.message}") }
             _isSearching.value = false
@@ -552,13 +571,19 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun shareFullReport(activityContext: Context) {
-        val fullText = buildFullReportText()
+        val fullText = buildFullReportText().let {
+            if (it.length > 250_000) it.take(250_000) + "\n...[truncated]" else it
+        }
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "MariaRay Bug, Crash & Self-Test Report")
             putExtra(Intent.EXTRA_TEXT, fullText)
         }
-        activityContext.startActivity(Intent.createChooser(intent, "Share MariaRay Report"))
+        runCatching {
+            activityContext.startActivity(Intent.createChooser(intent, "Share MariaRay Report"))
+        }.onFailure {
+            toast("Unable to open share chooser")
+        }
     }
 
     fun clearAllDiagnostics() {
@@ -790,12 +815,17 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun sharePlainText(activityContext: Context, text: String, subject: String = "MariaRay Mesh Self-Test") {
+        val safeText = if (text.length > 250_000) text.take(250_000) + "\n...[truncated]" else text
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, subject)
-            putExtra(Intent.EXTRA_TEXT, text)
+            putExtra(Intent.EXTRA_TEXT, safeText)
         }
-        activityContext.startActivity(Intent.createChooser(intent, subject))
+        runCatching {
+            activityContext.startActivity(Intent.createChooser(intent, subject))
+        }.onFailure {
+            toast("Unable to open share chooser")
+        }
     }
 
     fun sendMeshMessage(text: String, attachBestProxy: Boolean = false) {
@@ -873,9 +903,14 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun copyToClipboard(text: String, msg: String) {
         val ctx = getApplication<Application>()
-        val cb = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cb.setPrimaryClip(ClipData.newPlainText("MariaRay", text))
-        toast(msg)
+        val safeText = if (text.length > 350_000) text.take(350_000) + "\n...[truncated]" else text
+        runCatching {
+            val cb = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cb.setPrimaryClip(ClipData.newPlainText("MariaRay", safeText))
+            toast(msg)
+        }.onFailure {
+            toast("Clipboard limit exceeded")
+        }
     }
 
     fun toast(msg: String) {

@@ -76,6 +76,7 @@ fun DiscoverSubScreen(
     onAddSource: (String, String, String) -> Unit,
     onToggleSource: (String, Boolean) -> Unit,
     onDeleteSource: (String) -> Unit,
+    onClearAllSources: () -> Unit = {},
     onStartDeviceFlow: (String) -> Unit,
     onConnectPat: (String) -> Unit,
     onDisconnectGitHub: () -> Unit,
@@ -222,6 +223,19 @@ fun DiscoverSubScreen(
 
             // 3. Managed Auto-Harvest Sources
             SectionCard(title = String.format(str.autoFeedsTitleFmt, sources.count { it.enabled }, sources.size)) {
+                if (sources.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(
+                            onClick = onClearAllSources,
+                            modifier = Modifier.testTag("clear_all_sources_button")
+                        ) {
+                            Text(str.clear, color = MariaColors.CoralError)
+                        }
+                    }
+                }
                 sources.forEach { src ->
                     Row(
                         modifier = Modifier
@@ -307,9 +321,11 @@ fun DiscoverSubScreen(
                                         Text(str.ghCopyCode)
                                     }
                                     TextButton(onClick = {
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(deviceCode.verificationUri))
-                                        )
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(deviceCode.verificationUri))
+                                            )
+                                        }
                                     }) {
                                         Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))

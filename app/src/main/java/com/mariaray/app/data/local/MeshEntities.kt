@@ -90,4 +90,7 @@ interface MeshDao {
 
     @Query("DELETE FROM mesh_peers WHERE endpoint = :endpoint")
     suspend fun deletePeer(endpoint: String)
+
+    @Query("DELETE FROM mesh_peers WHERE endpoint LIKE '0.0.0.0:%' OR endpoint LIKE '127.%' OR endpoint LIKE '[::]%' OR endpoint LIKE '::1:%'")
+    suspend fun purgeInvalidLocalPeers()
 }

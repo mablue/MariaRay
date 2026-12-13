@@ -49,17 +49,17 @@ class LocalNostrRelayServer(
         val ss = runCatching {
             ServerSocket().apply {
                 reuseAddress = true
-                bind(InetSocketAddress("0.0.0.0", preferredPort))
+                bind(InetSocketAddress(preferredPort))
             }
         }.getOrElse {
             ServerSocket().apply {
                 reuseAddress = true
-                bind(InetSocketAddress("0.0.0.0", 0))
+                bind(InetSocketAddress(0))
             }
         }
         serverSocket = ss
         boundPort = ss.localPort
-        CrashAndLogStore.recordEvent("MESH_RELAY", "Embedded Nostr relay listening on 0.0.0.0:$boundPort")
+        CrashAndLogStore.recordEvent("MESH_RELAY", "Embedded dual-stack Nostr relay listening on [::]:$boundPort")
 
         acceptJob = scope.launch {
             while (isActive && !ss.isClosed) {

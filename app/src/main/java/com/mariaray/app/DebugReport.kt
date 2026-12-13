@@ -154,9 +154,9 @@ object DebugReport {
             lines.joinToString("\n")
         }
 
-        // 7. Search Process Self-Test (GitHub + DuckDuckGo + Telegram)
+        // 7. Search Process Self-Test (GitHub + DuckDuckGo + Tunneled Telegram)
         out += test("Search Process Self-Test (Multi-Source)") {
-            val results = MultiSourceHarvester.advancedSearch("v2ray")
+            val results = MultiSourceHarvester.advancedSearch("v2ray", context = context)
             val sources = results.groupingBy { it.source }.eachCount()
             "total=${results.size}, breakdown=$sources"
         }
@@ -168,9 +168,9 @@ object DebugReport {
                 .connectTimeout(5, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
             val body = c.newCall(
                 Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build()
-            ).execute().use { it.body?.string() ?: "" }
-            val configs = UnifiedConfigParser.extractAllUris(body)
-            "body=${body.length}B, extractedUris=${configs.size}"
+            ).execute().use { com.mariaray.app.core.harvest.SubscriptionContentParser.readResponseBounded(it) }
+            val parsed = com.mariaray.app.core.harvest.SubscriptionContentParser.classifyAndParse(body, "CURATED", explicitSingleImport = true)
+            "body=${body.length}B, kind=${parsed.kind}, extractedUris=${parsed.proxies.size}"
         }
 
         // 9. Sanctioned & Censored Services Direct Baseline Check (concurrent so 4s ceiling holds)

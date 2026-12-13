@@ -1,6 +1,7 @@
 package com.mariaray.app.core.engine
 
 import android.content.Context
+import com.mariaray.app.core.diagnostics.CrashAndLogStore
 import com.mariaray.app.core.harvest.MultiSourceHarvester
 import com.mariaray.app.data.local.MariaDatabase
 import com.mariaray.app.data.local.ProxyNodeEntity
@@ -13,6 +14,8 @@ import com.mariaray.app.data.model.ServiceStatus
 import com.mariaray.app.data.model.StageStats
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -42,7 +45,7 @@ class FastFilterEngine(private val context: Context) {
         val caps = runner.capabilities()
         var stats = StageStats()
 
-        // Stage 0: Autonomous Multi-Source Harvest
+        // Stage 0: Autonomous Multi-Source Harvest (with tunneled Telegram + search-first discovery)
         onProgress(
             PipelineProgress(
                 stage = ConnectionStage.HARVESTING,
@@ -53,7 +56,9 @@ class FastFilterEngine(private val context: Context) {
         val enabledSources = db.sourceDao().getEnabled()
         val harvested = MultiSourceHarvester.autoHarvest(
             customInput = settings.customInput,
-            enabledSources = enabledSources
+            enabledSources = enabledSources,
+            context = context,
+            utlsFingerprint = settings.utlsFingerprint
         ) { msg ->
             onProgress(
                 PipelineProgress(
@@ -78,28 +83,29 @@ class FastFilterEngine(private val context: Context) {
             return@withContext emptyList()
         }
 
-        // Stage 1: High-Concurrency TCP + TLS Pre-Flight
+        // Stage 1: High-Concurrency TCP Pre-Flight (1400ms fast timeout)
         val tcpPassed = ConcurrentLinkedQueue<Pair<ParsedProxy, Pair<Int, String>>>()
         val tcpDone = AtomicInteger(0)
-        val total = harvested.size
+        val cappedHarvest = if (harvested.size > 900) harvested.take(900) else harvested
+        val total = cappedHarvest.size
 
         onProgress(
             PipelineProgress(
                 stage = ConnectionStage.STAGE_TCP,
                 current = 0,
                 total = total,
-                message = "Testing TCP & TLS handshakes ($total nodes)...",
+                message = "Testing TCP handshakes ($total nodes)...",
                 stageStats = stats
             )
         )
 
         coroutineScope {
             val sem = Semaphore(settings.tcpConcurrency)
-            harvested.forEach { item ->
+            cappedHarvest.forEach { item ->
                 launch {
                     sem.withPermit {
                         if (cancelled) return@withPermit
-                        val ping = runner.tcpAndTlsPreFlight(item.parsed)
+                        val ping = runner.tcpAndTlsPreFlight(item.parsed, timeoutMs = 1400)
                         if (ping > 0) {
                             tcpPassed.add(item.parsed to (ping to item.sourceLabel))
                         }
@@ -110,7 +116,7 @@ class FastFilterEngine(private val context: Context) {
                                     stage = ConnectionStage.STAGE_TCP,
                                     current = n,
                                     total = total,
-                                    message = "TCP/TLS alive: ${tcpPassed.size} / $n",
+                                    message = "TCP alive: ${tcpPassed.size} / $n",
                                     stageStats = stats.copy(tcpPassed = tcpPassed.size)
                                 )
                             )
@@ -124,7 +130,7 @@ class FastFilterEngine(private val context: Context) {
 
         val sortedTcp = selectBalancedByProtocol(
             items = tcpPassed.toList(),
-            limit = 180,
+            limit = 150,
             protocolOf = { it.first.protocol },
             pingOf = { it.second.first }
         )
@@ -132,8 +138,6 @@ class FastFilterEngine(private val context: Context) {
 
         val now = System.currentTimeMillis()
 
-        // Filter candidates eligible for Stage 2 HTTP verification:
-        // All protocols when dual-core binaries are present, or pure SOCKS/HTTP via JVM fallback.
         val httpCandidates = if (caps.hasAnyCore) {
             sortedTcp
         } else {
@@ -178,7 +182,7 @@ class FastFilterEngine(private val context: Context) {
                                     httpPassed.add(Triple(parsed, outcome, meta.second))
                                 }
                             } catch (e: Exception) {
-                                com.mariaray.app.core.diagnostics.CrashAndLogStore.recordEvent("FILTER_HTTP", "Probe error for ${parsed.host}:${parsed.port}", e)
+                                CrashAndLogStore.recordEvent("FILTER_HTTP", "Probe error for ${parsed.host}:${parsed.port}", e)
                             }
                             val n = httpDone.incrementAndGet()
                             if (n % 5 == 0 || n == t2) {
@@ -202,7 +206,7 @@ class FastFilterEngine(private val context: Context) {
 
         val sortedHttp = selectBalancedByProtocol(
             items = httpPassed.toList(),
-            limit = 24,
+            limit = 16,
             protocolOf = { it.first.protocol },
             pingOf = { it.second.pingMs }
         )
@@ -228,11 +232,11 @@ class FastFilterEngine(private val context: Context) {
                     lastTestedAt = now
                 )
             }
-            db.proxyDao().upsertAll(tcpOnlyEntities)
+            upsertChunked(tcpOnlyEntities)
             return@withContext tcpOnlyEntities
         }
 
-        // Stage 3: Throughput Speed Benchmarking
+        // Stage 3: Throughput Speed Benchmarking on balanced top 16
         val speedPassed = ConcurrentLinkedQueue<Triple<ParsedProxy, ProbeOutcome, String>>()
         val speedDone = AtomicInteger(0)
         val t3 = sortedHttp.size
@@ -249,7 +253,7 @@ class FastFilterEngine(private val context: Context) {
             )
             coroutineScope {
                 val sem = Semaphore(6)
-                sortedHttp.forEach { (parsed, _, srcLabel) ->
+                sortedHttp.forEach { (parsed, prevOutcome, srcLabel) ->
                     launch {
                         sem.withPermit {
                             if (cancelled) return@withPermit
@@ -260,7 +264,10 @@ class FastFilterEngine(private val context: Context) {
                                 desyncMode = probeDesync
                             )
                             if (res.passed) {
-                                speedPassed.add(Triple(parsed, res, srcLabel))
+                                val mergedOutcome = if (res.exitCountry.isBlank() && prevOutcome.exitCountry.isNotBlank()) {
+                                    res.copy(exitCountry = prevOutcome.exitCountry, exitIp = prevOutcome.exitIp)
+                                } else res
+                                speedPassed.add(Triple(parsed, mergedOutcome, srcLabel))
                             }
                             val n = speedDone.incrementAndGet()
                             onProgress(
@@ -286,7 +293,7 @@ class FastFilterEngine(private val context: Context) {
         )
         stats = stats.copy(speedPassed = ranked.size)
 
-        // Stage 4: Sanctioned Service Matrix (Gemini, Colab, Kaggle, Android SDK, etc.)
+        // Stage 4: Parallel Stealth Sanctioned Service Matrix (Gemini, AI Studio, Colab, Kaggle, etc.)
         val finalists = ranked.take(settings.maxServiceCheckCount)
         val finalEntities = mutableListOf<ProxyNodeEntity>()
 
@@ -296,43 +303,57 @@ class FastFilterEngine(private val context: Context) {
                     stage = ConnectionStage.STAGE_SERVICES,
                     current = 0,
                     total = finalists.size,
-                    message = "Checking Gemini, Colab, Kaggle & services...",
+                    message = "Checking AI Studio, Gemini, Colab & stealth geo-locks...",
                     stageStats = stats
                 )
             )
-        }
-
-        finalists.forEachIndexed { index, (parsed, outcome, srcLabel) ->
+            val svcDone = AtomicInteger(0)
+            val svcSem = Semaphore(3)
+            val checkedFinalists = coroutineScope {
+                finalists.map { (parsed, outcome, srcLabel) ->
+                    async(Dispatchers.IO) {
+                        svcSem.withPermit {
+                            if (cancelled) return@withPermit null
+                            val svcMap = runCatching {
+                                runner.probeSanctionedServices(
+                                    proxy = parsed,
+                                    utlsFingerprint = settings.utlsFingerprint,
+                                    knownExitCountry = outcome.exitCountry
+                                )
+                            }.getOrDefault(emptyMap())
+                            val doneCount = svcDone.incrementAndGet()
+                            onProgress(
+                                PipelineProgress(
+                                    stage = ConnectionStage.STAGE_SERVICES,
+                                    current = doneCount,
+                                    total = finalists.size,
+                                    message = "Stealth-checked $doneCount / ${finalists.size}",
+                                    stageStats = stats.copy(serviceChecked = doneCount)
+                                )
+                            )
+                            ProxyNodeEntity(
+                                fingerprint = parsed.fingerprint,
+                                rawUri = parsed.rawUri,
+                                remark = parsed.remark,
+                                protocol = parsed.protocol.name,
+                                host = parsed.host,
+                                port = parsed.port,
+                                transport = parsed.transport,
+                                security = parsed.security,
+                                preferredCore = outcome.coreUsed.name,
+                                sourceLabel = srcLabel,
+                                pingMs = outcome.pingMs,
+                                speedKbps = outcome.speedKbps,
+                                isVerified = true,
+                                servicesJson = ProxyNodeEntity.encodeServices(svcMap),
+                                lastTestedAt = now
+                            )
+                        }
+                    }
+                }.awaitAll().filterNotNull()
+            }
             if (cancelled) throw CancellationException("Stopped by user")
-            val svcMap = runner.probeSanctionedServices(parsed, settings.utlsFingerprint)
-            finalEntities.add(
-                ProxyNodeEntity(
-                    fingerprint = parsed.fingerprint,
-                    rawUri = parsed.rawUri,
-                    remark = parsed.remark,
-                    protocol = parsed.protocol.name,
-                    host = parsed.host,
-                    port = parsed.port,
-                    transport = parsed.transport,
-                    security = parsed.security,
-                    preferredCore = outcome.coreUsed.name,
-                    sourceLabel = srcLabel,
-                    pingMs = outcome.pingMs,
-                    speedKbps = outcome.speedKbps,
-                    isVerified = true,
-                    servicesJson = ProxyNodeEntity.encodeServices(svcMap),
-                    lastTestedAt = now
-                )
-            )
-            onProgress(
-                PipelineProgress(
-                    stage = ConnectionStage.STAGE_SERVICES,
-                    current = index + 1,
-                    total = finalists.size,
-                    message = "Service-checked ${index + 1} / ${finalists.size}",
-                    stageStats = stats.copy(serviceChecked = index + 1)
-                )
-            )
+            finalEntities.addAll(checkedFinalists)
         }
 
         // Also store remaining speed-tested nodes without full service matrix
@@ -371,8 +392,15 @@ class FastFilterEngine(private val context: Context) {
                 .thenBy { it.pingMs }
         )
 
-        db.proxyDao().upsertAll(sortedFinal)
+        upsertChunked(sortedFinal)
         sortedFinal
+    }
+
+    private suspend fun upsertChunked(entities: List<ProxyNodeEntity>) {
+        if (entities.isEmpty()) return
+        entities.take(600).chunked(150).forEach { batch ->
+            db.proxyDao().upsertAll(batch)
+        }
     }
 
     suspend fun recheckServicesForNode(node: ProxyNodeEntity, utlsFingerprint: String): ProxyNodeEntity =
@@ -408,7 +436,7 @@ class FastFilterEngine(private val context: Context) {
         if (total == 0) return@withContext 0
 
         val done = AtomicInteger(0)
-        val sem = Semaphore(2) // Gentle background concurrency so UI & battery stay smooth
+        val sem = Semaphore(2)
         coroutineScope {
             candidates.forEach { (entity, parsed) ->
                 launch {
@@ -432,11 +460,6 @@ class FastFilterEngine(private val context: Context) {
         total
     }
 
-    /**
-     * Ultra-lightweight re-rank of already discovered/verified proxies.
-     * Does NOT re-harvest sources or spawn cores—only gently TCP/TLS pings cached nodes
-     * (with concurrency=4) so faster healthy nodes rise up and stale/dead ones drop down.
-     */
     suspend fun refreshCachedVerifiedRanking(maxNodes: Int = 24): Int = withContext(Dispatchers.IO) {
         val cached = db.proxyDao().getCachedNodesForRerank(limit = maxNodes)
         if (cached.isEmpty()) return@withContext 0
@@ -451,7 +474,7 @@ class FastFilterEngine(private val context: Context) {
                     sem.withPermit {
                         val parsed = com.mariaray.app.core.parser.UnifiedConfigParser.parse(entity.rawUri)
                         val newPing = if (parsed != null) {
-                            runner.tcpAndTlsPreFlight(parsed, timeoutMs = 1500)
+                            runner.tcpAndTlsPreFlight(parsed, timeoutMs = 1400)
                         } else {
                             -1
                         }
@@ -468,16 +491,11 @@ class FastFilterEngine(private val context: Context) {
 
         val list = updatedQueue.toList()
         if (list.isNotEmpty()) {
-            db.proxyDao().upsertAll(list)
+            upsertChunked(list)
         }
         list.count { it.pingMs > 0 }
     }
 
-    /**
-     * Round-robin selection across protocol buckets (each sorted by ascending latency)
-     * so high-volume/low-RTT protocols like Shadowsocks cannot crowd out VLESS, Trojan,
-     * VMess, Hysteria2, TUIC, or WireGuard before real throughput & app-matrix checks.
-     */
     private fun <T> selectBalancedByProtocol(
         items: List<T>,
         limit: Int,

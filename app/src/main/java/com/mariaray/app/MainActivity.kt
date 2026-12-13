@@ -393,6 +393,7 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
                             onAddSource = vm::addSource,
                             onToggleSource = vm::toggleSource,
                             onDeleteSource = vm::deleteSource,
+                            onClearAllSources = vm::clearAllSources,
                             onStartDeviceFlow = vm::startGitHubDeviceFlow,
                             onConnectPat = vm::connectWithPat,
                             onDisconnectGitHub = vm::disconnectGitHub,

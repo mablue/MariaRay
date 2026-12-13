@@ -198,6 +198,85 @@ object MeshCrypto {
         )
     }
 
+    /**
+     * Creates a standard NIP-78 (kind 30078 replaceable) signed peer-presence beacon event
+     * carrying this device's routable dynamic endpoints (UPnP WAN IPv4 / Global IPv6)
+     * without cluttering chat rooms or requiring any central server.
+     */
+    fun createPeerPresenceEvent(
+        identity: MeshIdentity,
+        endpoints: List<String>
+    ): DecodedMeshEvent {
+        val createdAt = System.currentTimeMillis() / 1000L
+        val kind = 30078
+        val cleanEps = endpoints.mapNotNull { normalizeEndpoint(it) }.distinct().take(4)
+        val tags = JSONArray().apply {
+            put(JSONArray().put("d").put("mariaray-peer-presence"))
+            put(JSONArray().put("t").put("mariaray-peer"))
+            put(JSONArray().put("alias").put(identity.alias.take(24)))
+            for (ep in cleanEps) {
+                put(JSONArray().put("ep").put(ep))
+            }
+        }
+        val content = ""
+        val canonical = "[0,${nip01JsonString(identity.pubIdHex)},$createdAt,$kind,${nip01SerializeTags(tags)},${nip01JsonString(content)}]"
+        val idBytes = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
+        val id = Secp256k1Schnorr.toHex(idBytes)
+
+        val privBytes = Base64.decode(identity.privateKeyB64, Base64.DEFAULT)
+        val sigBytes = Secp256k1Schnorr.sign(idBytes, privBytes)
+            ?: error("Schnorr signing failed")
+        val sigHex = Secp256k1Schnorr.toHex(sigBytes)
+
+        val rawJson = buildString {
+            append('{')
+            append("\"id\":").append(nip01JsonString(id)).append(',')
+            append("\"pubkey\":").append(nip01JsonString(identity.pubIdHex)).append(',')
+            append("\"created_at\":").append(createdAt).append(',')
+            append("\"kind\":").append(kind).append(',')
+            append("\"tags\":").append(nip01SerializeTags(tags)).append(',')
+            append("\"content\":").append(nip01JsonString(content)).append(',')
+            append("\"sig\":").append(nip01JsonString(sigHex))
+            append('}')
+        }
+        return DecodedMeshEvent(
+            eventId = id,
+            channelId = "peer-presence",
+            authorId = identity.pubIdHex,
+            authorName = identity.alias,
+            kind = kind,
+            content = content,
+            createdAt = createdAt,
+            isEncrypted = false,
+            proxyUri = "",
+            rawJson = rawJson
+        )
+    }
+
+    /**
+     * Extracts verified peer dynamic endpoints from a kind 30078 mariaray-peer presence event.
+     * Returns (alias, endpoints) or null if not a valid peer presence event.
+     */
+    fun extractPeerPresenceEndpoints(obj: JSONObject): Pair<String, List<String>>? {
+        if (obj.optInt("kind", -1) != 30078) return null
+        val tags = obj.optJSONArray("tags") ?: return null
+        var isPeerPresence = false
+        var alias = anonymousAliasForPub(obj.optString("pubkey"))
+        val eps = mutableListOf<String>()
+        for (i in 0 until tags.length()) {
+            val t = tags.optJSONArray(i) ?: continue
+            when (t.optString(0)) {
+                "t" -> if (t.optString(1) == "mariaray-peer") isPeerPresence = true
+                "alias" -> alias = t.optString(1).ifBlank { alias }
+                "ep" -> normalizeEndpoint(t.optString(1))?.let { eps.add(it) }
+            }
+        }
+        if (!isPeerPresence || eps.isEmpty()) return null
+        // Verify BIP-340 Schnorr signature strictly before trusting advertised dynamic IPs
+        if (!isStrictNip01EventJson(obj.toString())) return null
+        return alias to eps.distinct()
+    }
+
     fun isMariaRayTaggedEvent(obj: JSONObject): Boolean {
         val tags = obj.optJSONArray("tags") ?: return false
         for (i in 0 until tags.length()) {
@@ -208,6 +287,122 @@ object MeshCrypto {
             if (k == "t" && v.startsWith("mariaray-")) return true
         }
         return false
+    }
+
+    fun isValidRemotePeerHost(host: String, myIps: Set<String> = emptySet()): Boolean {
+        val h = host.trim().trim('[', ']').lowercase()
+        if (h.isBlank()) return false
+        if (h == "0.0.0.0" || h == "::" || h == "::1" || h == "localhost") return false
+        if (h.startsWith("127.") || h.startsWith("169.254.") || h == "255.255.255.255") return false
+        if (h.startsWith("fe80:") || h.startsWith("ff")) return false
+        val normalizedSelf = myIps.map { it.trim().trim('[', ']').lowercase() }.toSet()
+        if (h in normalizedSelf) return false
+        val parts = h.split('.')
+        if (parts.size == 4) {
+            val first = parts[0].toIntOrNull()
+            if (first != null && (first == 0 || first >= 224)) return false
+        }
+        return true
+    }
+
+    fun extractHostFromEndpoint(endpoint: String): String {
+        val s = endpoint.trim()
+            .removePrefix("ws://")
+            .removePrefix("wss://")
+            .substringBefore("/")
+            .trim()
+        if (s.startsWith("[")) {
+            val closeIdx = s.indexOf(']')
+            if (closeIdx > 1) return s.substring(1, closeIdx)
+        }
+        val firstColon = s.indexOf(':')
+        val lastColon = s.lastIndexOf(':')
+        return when {
+            firstColon == -1 -> s
+            firstColon == lastColon -> s.substring(0, firstColon)
+            else -> s // bare IPv6 without brackets
+        }
+    }
+
+    fun extractPortFromEndpoint(endpoint: String, defaultPort: Int = 4848): Int {
+        val s = endpoint.trim()
+            .removePrefix("ws://")
+            .removePrefix("wss://")
+            .substringBefore("/")
+            .trim()
+        if (s.startsWith("[")) {
+            val after = s.substringAfter("]", "")
+            if (after.startsWith(":")) {
+                return after.substring(1).toIntOrNull()?.takeIf { it in 1..65535 } ?: defaultPort
+            }
+            return defaultPort
+        }
+        val firstColon = s.indexOf(':')
+        val lastColon = s.lastIndexOf(':')
+        if (firstColon > 0 && firstColon == lastColon) {
+            return s.substring(lastColon + 1).toIntOrNull()?.takeIf { it in 1..65535 } ?: defaultPort
+        }
+        return defaultPort
+    }
+
+    fun formatEndpoint(host: String, port: Int): String {
+        val clean = host.trim().trim('[', ']')
+        return if (clean.contains(":")) "[$clean]:$port" else "$clean:$port"
+    }
+
+    fun isGloballyRoutableIpv6(ip: String): Boolean {
+        val low = ip.trim().trim('[', ']').lowercase()
+        if (!low.contains(':')) return false
+        if (low == "::" || low == "::1") return false
+        if (low.startsWith("fe80:") || low.startsWith("fc") || low.startsWith("fd") || low.startsWith("ff")) return false
+        // Global unicast IPv6 is 2000::/3 (first hex digit 2 or 3)
+        val first = low.firstOrNull() ?: return false
+        return first == '2' || first == '3'
+    }
+
+    fun isPrivateLanIpv4(ip: String): Boolean {
+        val parts = ip.trim().split('.')
+        if (parts.size != 4) return false
+        val a = parts[0].toIntOrNull() ?: return false
+        val b = parts[1].toIntOrNull() ?: return false
+        return a == 10 || (a == 192 && b == 168) || (a == 172 && b in 16..31)
+    }
+
+    fun isPublicRoutableIpv4(ip: String): Boolean {
+        val parts = ip.trim().split('.')
+        if (parts.size != 4) return false
+        val a = parts[0].toIntOrNull() ?: return false
+        val b = parts[1].toIntOrNull() ?: return false
+        if (a !in 1..223 || a == 127 || a == 10) return false
+        if (a == 192 && b == 168) return false
+        if (a == 172 && b in 16..31) return false
+        if (a == 169 && b == 254) return false
+        if (a == 100 && b in 64..127) return false // CGNAT 100.64.0.0/10
+        return true
+    }
+
+    fun isStrictNip01EventJson(rawJson: String): Boolean {
+        return runCatching {
+            val obj = JSONObject(rawJson)
+            val id = obj.optString("id").lowercase()
+            val pubkey = obj.optString("pubkey").lowercase()
+            val createdAt = obj.optLong("created_at", -1L)
+            val kind = obj.optInt("kind", -1)
+            val tags = obj.optJSONArray("tags") ?: JSONArray()
+            val content = obj.optString("content")
+            val sigRaw = obj.optString("sig").lowercase()
+            if (id.length != 64 || pubkey.length != 64 || createdAt <= 0L) return false
+            if (sigRaw.length != 128 || !sigRaw.all { it in '0'..'9' || it in 'a'..'f' }) return false
+
+            val canonical = "[0,${nip01JsonString(pubkey)},$createdAt,$kind,${nip01SerializeTags(tags)},${nip01JsonString(content)}]"
+            val idBytes = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
+            val expectedId = Secp256k1Schnorr.toHex(idBytes)
+            if (!expectedId.equals(id, ignoreCase = true)) return false
+
+            val pubBytes = Secp256k1Schnorr.fromHex(pubkey) ?: return false
+            val sigBytes = Secp256k1Schnorr.fromHex(sigRaw) ?: return false
+            Secp256k1Schnorr.verify(pubBytes, idBytes, sigBytes)
+        }.getOrDefault(false)
     }
 
     fun verifyAndDecodeEvent(obj: JSONObject): DecodedMeshEvent? {
@@ -565,6 +760,9 @@ object MeshCrypto {
             val host = s.substringBefore(":")
             val port = s.substringAfter(":").toIntOrNull()
             if (host.isNotBlank() && port != null && port in 1..65535) return "$host:$port"
+        }
+        if (colonCount >= 2 && s.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it == ':' }) {
+            return "[$s]:4848"
         }
         return null
     }

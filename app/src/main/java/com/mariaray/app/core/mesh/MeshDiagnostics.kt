@@ -59,7 +59,7 @@ object MeshDiagnostics {
         val stage1 = runStage("1. Identity, BIP-340 Schnorr & Crypto") {
             val id = mesh.activeIdentitySnapshot() ?: MeshCrypto.generateIdentity("TestAnon")
             val secret = MeshCrypto.generateRoomSecret()
-            val sampleText = "hello https://example.com/a?x=1 & vless://uuid@1.1.1.1:443?type=ws#node"
+            val sampleText = "سلام تست شبکه مش https://example.com/a?x=1 & vless://uuid@1.1.1.1:443?type=ws#node"
             val cipher = MeshCrypto.encryptText(sampleText, secret)
             val plain = MeshCrypto.decryptText(cipher, secret)
             val ev = MeshCrypto.createSignedEvent(
@@ -71,12 +71,13 @@ object MeshDiagnostics {
                 proxyUri = "vless://uuid@1.1.1.1:443?type=ws#node"
             )
             val verified = MeshCrypto.verifyAndDecodeEvent(JSONObject(ev.rawJson))
+            val strictOk = MeshCrypto.isStrictNip01EventJson(ev.rawJson)
             val beacon = MeshCrypto.encodeStealthBluetoothBeacon("192.168.43.1", 4848)
             val decodedBeacon = MeshCrypto.decodeStealthBluetoothBeacon("Node $beacon")
-            require(plain == sampleText && verified != null && decodedBeacon != null) {
-                "Crypto check failed: plain=${plain == sampleText}, schnorr=${verified != null}, bt=${decodedBeacon != null}"
+            require(plain == sampleText && verified != null && strictOk && decodedBeacon != null) {
+                "Crypto check failed: plain=${plain == sampleText}, schnorr=${verified != null}, strictNip01=$strictOk, bt=${decodedBeacon != null}"
             }
-            "alias=${id.alias} | pub=${id.pubIdHex.take(12)} | schnorr=OK(${verified.eventId.take(8)}) | aesGcm=OK | bt=$beacon->${decodedBeacon.endpoint}"
+            "alias=${id.alias} | pub=${id.pubIdHex.take(12)} | schnorr=OK(${verified.eventId.take(8)}, nip01=strict) | aesGcm=OK | bt=$beacon->${decodedBeacon.endpoint}"
         }
         sb.appendLine(stage1)
 
@@ -137,8 +138,8 @@ object MeshDiagnostics {
         }
         sb.appendLine(stage2)
 
-        // Stage 3: Interfaces, Gateways, DNS & mDNS
-        val stage3 = runStage("3. Interfaces, Gateways, DNS & mDNS") {
+        // Stage 3: Interfaces, Dynamic IP, UPnP/STUN, UDP Beacon & mDNS
+        val stage3 = runStage("3. Interfaces, Dynamic IP, UPnP/STUN & UDP Beacon") {
             val localIps = mesh.detectLocalIps()
             val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             val net = cm?.activeNetwork
@@ -150,12 +151,21 @@ object MeshDiagnostics {
                 if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true) add("ETH")
                 if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) add("VPN")
             }.ifEmpty { listOf("NONE") }
-            val gws = lp?.routes?.mapNotNull { (it.gateway as? Inet4Address)?.hostAddress }?.distinct().orEmpty()
+            val gws = lp?.routes?.mapNotNull {
+                val a = (it.gateway as? Inet4Address) ?: return@mapNotNull null
+                val host = a.hostAddress ?: return@mapNotNull null
+                host.takeIf { !a.isAnyLocalAddress && !a.isLoopbackAddress && MeshCrypto.isValidRemotePeerHost(host) }
+            }?.distinct().orEmpty()
             val dnsServers = lp?.dnsServers?.mapNotNull { it.hostAddress }?.distinct().orEmpty()
             val st = mesh.state.value
+            val disc = mesh.dynamicDiscoveryHelper()
+            val udpSent = if (mesh.isLocalRelayRunning()) disc.broadcastNow() else 0
             "transports=${transports.joinToString("+")} | localIps=${localIps.joinToString(", ").ifBlank { "none" }} | " +
                 "gw=${gws.joinToString(", ").ifBlank { "none" }} | dns=${dnsServers.joinToString(", ").ifBlank { "none" }} | " +
-                "mdnsActive=${st.mdnsActive} | stealth=${st.isStealthDiscovery} | bridge=${st.bridgeRunning}:${st.bridgePort}"
+                "nat=${st.natSummary} | dynWan=${st.dynamicPublicEndpoint.ifBlank { "none" }} | " +
+                "globalV6=${st.globalIpv6Endpoint.ifBlank { "none" }} | stun=${st.stunPublicIp.ifBlank { "none" }} | " +
+                "udpBeacon=${st.udpBeaconActive}(sent=$udpSent,mcastLock=${disc.isMulticastLockHeld}) | " +
+                "mdns=${st.mdnsActive} | stealth=${st.isStealthDiscovery} | bridge=${st.bridgeRunning}:${st.bridgePort}"
         }
         sb.appendLine(stage3)
 
@@ -164,10 +174,12 @@ object MeshDiagnostics {
             val myIps = mesh.detectLocalIps().toSet()
             val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             val gws = cm?.activeNetwork?.let { cm.getLinkProperties(it) }
-                ?.routes?.mapNotNull { (it.gateway as? Inet4Address)?.hostAddress }
-                ?.distinct().orEmpty()
+                ?.routes?.mapNotNull {
+                    val a = (it.gateway as? Inet4Address) ?: return@mapNotNull null
+                    a.hostAddress?.takeIf { h -> !a.isAnyLocalAddress && !a.isLoopbackAddress && MeshCrypto.isValidRemotePeerHost(h, myIps) }
+                }?.distinct().orEmpty()
             val candidates = (MeshNetworkManager.COMMON_HOTSPOT_GATEWAYS + gws + "10.0.2.2")
-                .filter { it !in myIps && !it.startsWith("127.") }
+                .filter { MeshCrypto.isValidRemotePeerHost(it, myIps) }
                 .distinct()
             val results = coroutineScope {
                 candidates.map { ip ->
@@ -181,7 +193,8 @@ object MeshDiagnostics {
                     }
                 }.awaitAll()
             }
-            results.joinToString(" | ")
+            val adv = mesh.state.value.advertisedEndpoints.joinToString(", ").ifBlank { "none" }
+            "${results.joinToString(" | ")} | advertised=[$adv]"
         }
         sb.appendLine(stage4)
 

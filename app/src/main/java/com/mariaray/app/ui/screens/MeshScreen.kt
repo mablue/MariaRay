@@ -224,6 +224,19 @@ fun MeshScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (meshState.isRunning) {
+                                    val liveEp = meshState.dynamicPublicEndpoint.ifBlank { meshState.primaryEndpoint }
+                                    val beaconTag = if (meshState.udpBeaconActive) "UDP :4849 ON" else "UDP"
+                                    Text(
+                                        text = "$beaconTag • ${meshState.natSummary} • $liveEp",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFamily
+                                        ),
+                                        color = MariaColors.InkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                         Switch(
@@ -641,8 +654,12 @@ fun MeshScreen(
                     }
 
                     if (meshState.isRunning) {
-                        val hubIp = meshState.localIps.firstOrNull { !it.contains(":") && !it.startsWith("127.") } ?: "127.0.0.1"
-                        val hubUrl = "ws://$hubIp:${meshState.port}"
+                        val hubEp = meshState.primaryEndpoint.ifBlank { "127.0.0.1:${meshState.port}" }
+                        val hubUrl = "ws://$hubEp"
+                        val wanEp = meshState.dynamicPublicEndpoint.takeIf { it.isNotBlank() && it != hubEp }
+                        val v6Ep = meshState.globalIpv6Endpoint.takeIf {
+                            it.isNotBlank() && it != hubEp && it != wanEp
+                        }
                         item {
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
@@ -651,11 +668,32 @@ fun MeshScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(modifier = Modifier.padding(14.dp)) {
-                                    Text(
-                                        text = str.meshHomeHubTitle,
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MariaColors.LuminousCyan
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = str.meshHomeHubTitle,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MariaColors.LuminousCyan,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = (if (meshState.udpBeaconActive) MariaColors.EmeraldSignal else MariaColors.ElectricViolet)
+                                                .copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = if (meshState.udpBeaconActive) "UDP :4849 • ${meshState.natSummary}" else meshState.natSummary,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                                color = if (meshState.udpBeaconActive) MariaColors.EmeraldSignal else MariaColors.LuminousCyan,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
                                     Spacer(Modifier.height(4.dp))
                                     Text(
                                         text = str.meshHomeHubDesc,
@@ -669,18 +707,53 @@ fun MeshScreen(
                                         border = BorderStroke(1.dp, MariaColors.BorderHairline),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Text(
-                                            text = hubUrl,
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontFamily = JetBrainsMonoFamily,
-                                                fontWeight = FontWeight.SemiBold
-                                            ),
-                                            color = MariaColors.EmeraldSignal,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                                        )
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "LAN / Intranet: $hubUrl",
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontFamily = JetBrainsMonoFamily,
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                color = MariaColors.EmeraldSignal
+                                            )
+                                            if (wanEp != null) {
+                                                Text(
+                                                    text = "Dynamic WAN: ws://$wanEp",
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontFamily = JetBrainsMonoFamily,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    ),
+                                                    color = MariaColors.LuminousCyan
+                                                )
+                                            }
+                                            if (v6Ep != null) {
+                                                Text(
+                                                    text = "Global IPv6: ws://$v6Ep",
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontFamily = JetBrainsMonoFamily
+                                                    ),
+                                                    color = MariaColors.LuminousCyan
+                                                )
+                                            }
+                                            if (meshState.stunPublicIp.isNotBlank()) {
+                                                Text(
+                                                    text = "STUN Public IP: ${meshState.stunPublicIp}",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontFamily = JetBrainsMonoFamily
+                                                    ),
+                                                    color = MariaColors.InkSecondary
+                                                )
+                                            }
+                                        }
                                     }
                                     Spacer(Modifier.height(8.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
                                         OutlinedButton(
                                             onClick = { onCopy(hubUrl, "Copied $hubUrl") },
                                             modifier = Modifier.testTag("mesh_copy_hub_url_button")
@@ -689,8 +762,19 @@ fun MeshScreen(
                                             Spacer(Modifier.width(4.dp))
                                             Text(str.meshCopyHubUrl, color = MariaColors.LuminousCyan, maxLines = 1, softWrap = false)
                                         }
+                                        if (wanEp != null) {
+                                            val wanUrl = "ws://$wanEp"
+                                            OutlinedButton(
+                                                onClick = { onCopy(wanUrl, "Copied $wanUrl") },
+                                                modifier = Modifier.testTag("mesh_copy_wan_url_button")
+                                            ) {
+                                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("WAN IP", color = MariaColors.EmeraldSignal, maxLines = 1, softWrap = false)
+                                            }
+                                        }
                                         OutlinedButton(
-                                            onClick = { qrPayload = str.meshMyQr to hubUrl },
+                                            onClick = { qrPayload = str.meshMyQr to (wanEp?.let { "ws://$it" } ?: hubUrl) },
                                             modifier = Modifier.testTag("mesh_hub_qr_button")
                                         ) {
                                             Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(15.dp))

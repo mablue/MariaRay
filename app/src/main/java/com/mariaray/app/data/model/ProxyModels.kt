@@ -47,6 +47,14 @@ enum class SanctionedService(
         expectedTokens = listOf("gemini", "google", "<html", "<!doctype"),
         acceptedCodes = 200..399
     ),
+    AI_STUDIO(
+        id = "ai_studio",
+        displayName = "AI Studio",
+        shortBadge = "AIS",
+        probeUrl = "https://aistudio.google.com/",
+        expectedTokens = listOf("aistudio", "makersuite", "accounts.google", "<html", "<!doctype"),
+        acceptedCodes = 200..399
+    ),
     COLAB(
         id = "colab",
         displayName = "Colab",

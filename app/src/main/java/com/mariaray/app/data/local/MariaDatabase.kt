@@ -61,6 +61,9 @@ interface SubscriptionSourceDao {
 
     @Query("DELETE FROM subscription_sources WHERE url = :url")
     suspend fun delete(url: String)
+
+    @Query("DELETE FROM subscription_sources")
+    suspend fun deleteAll()
 }
 
 @Database(
