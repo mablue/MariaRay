@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,16 +61,20 @@ import com.mariaray.app.core.github.DeviceCodeInfo
 import com.mariaray.app.data.local.SubscriptionSourceEntity
 import com.mariaray.app.data.local.UserSettings
 import com.mariaray.app.ui.components.QrCodeDialog
+import com.mariaray.app.ui.components.QrScannerDialog
 import com.mariaray.app.ui.i18n.S
 import com.mariaray.app.ui.theme.JetBrainsMonoFamily
 import com.mariaray.app.ui.theme.MariaColors
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DiscoverSubScreen(
     settings: UserSettings,
     sources: List<SubscriptionSourceEntity>,
     searchResults: List<SubLinkResult>,
     isSearching: Boolean,
+    lastSearchedQuery: String = "",
+    verifyingSourceUrl: String? = null,
     deviceCode: DeviceCodeInfo?,
     ghStatus: String,
     verifiedCount: Int,
@@ -82,6 +89,8 @@ fun DiscoverSubScreen(
     onDisconnectGitHub: () -> Unit,
     onPublishGist: (Boolean) -> Unit,
     onPublishRepo: (String, String, String, Boolean) -> Unit,
+    onScanQrResult: (String) -> Unit = {},
+    onShareText: (String, String) -> Unit = { _, _ -> },
     onCopy: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -96,6 +105,7 @@ fun DiscoverSubScreen(
     var repoName by remember { mutableStateOf("mariaray-sub") }
     var repoPath by remember { mutableStateOf("sub.txt") }
     var showQrForUrl by remember { mutableStateOf<String?>(null) }
+    var showQrScanner by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
@@ -147,9 +157,35 @@ fun DiscoverSubScreen(
                     }
                 }
 
+                if (isSearching) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = str.verifyingContent,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MariaColors.LuminousCyan
+                    )
+                } else if (searchResults.isEmpty() && lastSearchedQuery.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MariaColors.SurfaceElevated,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("discover_empty_verified_banner")
+                    ) {
+                        Text(
+                            text = String.format(str.noVerifiedSearchResultsFmt, lastSearchedQuery),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MariaColors.InkSecondary,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
                 if (searchResults.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     searchResults.take(12).forEach { r ->
+                        val isVerifyingThis = verifyingSourceUrl == r.url
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MariaColors.SurfaceElevated,
@@ -162,13 +198,46 @@ fun DiscoverSubScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "[${r.source}] ${r.title}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MariaColors.InkPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "[${r.source}] ${r.title}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MariaColors.InkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (r.verifiedCount > 0) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MariaColors.EmeraldSignal.copy(alpha = 0.16f)
+                                            ) {
+                                                Text(
+                                                    text = buildString {
+                                                        append("${r.verifiedCount}")
+                                                        if (r.contentKind.isNotBlank()) {
+                                                            append(" • ${r.contentKind}")
+                                                        }
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MariaColors.EmeraldSignal,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (r.description.isNotBlank()) {
+                                        Text(
+                                            text = r.description,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MariaColors.LuminousCyan,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                     Text(
                                         text = r.url,
                                         style = MaterialTheme.typography.labelSmall,
@@ -178,15 +247,24 @@ fun DiscoverSubScreen(
                                     )
                                 }
                                 IconButton(
+                                    enabled = verifyingSourceUrl == null,
                                     onClick = {
                                         onAddSource(r.url, r.title, r.source.uppercase())
                                     }
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Add,
-                                        contentDescription = "Add source",
-                                        tint = MariaColors.LuminousCyan
-                                    )
+                                    if (isVerifyingThis) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MariaColors.LuminousCyan
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = "Add verified source",
+                                            tint = MariaColors.LuminousCyan
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -207,13 +285,29 @@ fun DiscoverSubScreen(
                         .testTag("import_input")
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Button(
                         onClick = { onImportInput(rawInput) },
                         colors = ButtonDefaults.buttonColors(containerColor = MariaColors.LuminousCyan),
                         modifier = Modifier.testTag("import_save_button")
                     ) {
                         Text(str.importAndSave, color = MariaColors.ObsidianBg, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = { showQrScanner = true },
+                        modifier = Modifier.testTag("discover_scan_qr_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = null,
+                            tint = MariaColors.LuminousCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(str.scanQr, color = MariaColors.LuminousCyan)
                     }
                     OutlinedButton(onClick = { rawInput = "" }) {
                         Text(str.clear, color = MariaColors.InkSecondary)
@@ -486,7 +580,22 @@ fun DiscoverSubScreen(
                 onCopy(url, "Subscription URL copied")
                 showQrForUrl = null
             },
+            onShare = {
+                onShareText("GitHub Subscription QR", url)
+                showQrForUrl = null
+            },
             onDismiss = { showQrForUrl = null }
+        )
+    }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            onResult = { scanned ->
+                showQrScanner = false
+                rawInput = scanned
+                onScanQrResult(scanned)
+            },
+            onDismiss = { showQrScanner = false }
         )
     }
 }

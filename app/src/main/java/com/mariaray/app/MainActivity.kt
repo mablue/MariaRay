@@ -342,6 +342,12 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
                             onRecheckServices = vm::recheckServices,
                             onEditConfig = vm::saveEditedUri,
                             onCopyUri = { vm.copyToClipboard(it, "Config URI copied") },
+                            onShareProxyList = { list, b64 -> vm.shareProxyList(context, list, b64) },
+                            onCopyProxyList = vm::copyProxyList,
+                            onShareText = { title, txt -> vm.sharePlainText(context, txt, title) },
+                            onQrScanned = { raw ->
+                                vm.handleScannedQr(raw, com.mariaray.app.ui.QrScanTarget.PROXIES)
+                            },
                             onClearAll = vm::clearProxies
                         )
                     }
@@ -353,6 +359,7 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
                             events = selectedMeshEvents,
                             peers = meshPeers,
                             bridges = bridges,
+                            proxies = proxies,
                             totalEventsCount = meshTotalEvents,
                             meshSelfTestReport = meshSelfTestReport,
                             isRunningMeshTest = isRunningMeshTest,
@@ -368,23 +375,47 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
                             onRemoveCustomRelay = vm::removeCustomMeshRelay,
                             onShareText = { txt -> vm.sharePlainText(context, txt) },
                             onSendMessage = vm::sendMeshMessage,
+                            onShareBestSingleProxy = { msg ->
+                                vm.sendMeshProxySelection(msg, com.mariaray.app.ui.MeshProxyShareMode.BEST_SINGLE)
+                            },
+                            onShareSpecificSingleProxy = { msg, node ->
+                                vm.sendMeshProxySelection(msg, com.mariaray.app.ui.MeshProxyShareMode.SPECIFIC_SINGLE, node)
+                            },
+                            onShareAllProxies = { msg ->
+                                vm.sendMeshProxySelection(msg, com.mariaray.app.ui.MeshProxyShareMode.ALL_LIST)
+                            },
                             onCreateChannel = vm::createMeshChannel,
                             onImportInviteOrPeer = vm::importMeshInviteOrPeer,
                             onRemovePeer = vm::removeMeshPeer,
                             onBuildRoomInviteUri = vm::buildChannelInviteUri,
                             onBuildMyPeerInviteUri = vm::buildMyPeerInviteUri,
                             onImportProxyAndConnect = { uri -> vm.importMeshProxyAndConnect(uri) },
+                            onImportProxyList = vm::importMeshProxyList,
+                            onScanQrResult = { raw, target ->
+                                vm.handleScannedQr(
+                                    raw = raw,
+                                    target = when (target) {
+                                        "relay" -> com.mariaray.app.ui.QrScanTarget.NOSTR_RELAY
+                                        "join" -> com.mariaray.app.ui.QrScanTarget.MESH_PEER
+                                        else -> com.mariaray.app.ui.QrScanTarget.AUTO
+                                    }
+                                )
+                            },
                             onUpdateAlias = vm::updateMeshAlias,
                             onRegenerateIdentity = vm::regenerateMeshIdentity,
                             onCopy = vm::copyToClipboard
                         )
                     }
                     composable<DiscoverRoute> {
+                        val lastSearchedQuery by vm.lastSearchedQuery.collectAsStateWithLifecycle()
+                        val verifyingSourceUrl by vm.verifyingSourceUrl.collectAsStateWithLifecycle()
                         DiscoverSubScreen(
                             settings = settings,
                             sources = sources,
                             searchResults = searchResults,
                             isSearching = isSearching,
+                            lastSearchedQuery = lastSearchedQuery,
+                            verifyingSourceUrl = verifyingSourceUrl,
                             deviceCode = deviceCode,
                             ghStatus = ghStatus,
                             verifiedCount = proxies.count { it.isVerified },
@@ -399,6 +430,10 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
                             onDisconnectGitHub = vm::disconnectGitHub,
                             onPublishGist = vm::publishToGist,
                             onPublishRepo = vm::publishToRepo,
+                            onScanQrResult = { raw ->
+                                vm.handleScannedQr(raw, com.mariaray.app.ui.QrScanTarget.DISCOVER)
+                            },
+                            onShareText = { title, txt -> vm.sharePlainText(context, txt, title) },
                             onCopy = vm::copyToClipboard
                         )
                     }

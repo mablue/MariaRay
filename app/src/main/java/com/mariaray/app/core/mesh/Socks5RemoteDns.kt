@@ -56,10 +56,9 @@ object RelaySocketBuilders {
         val remoteDns = object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
                 // Map domains to synthetic ring slots in 198.18.1..16.y so OkHttp skips local DNS
-                // completely and forwards the real domain via SOCKS5 ATYP=0x03 without clearing active maps.
-                val slot = (syntheticCounter.getAndIncrement() and 0x0FFF)
-                val b2 = 1 + ((slot shr 8) and 0x0F)
-                val b3 = (slot and 0xFF).coerceAtLeast(1)
+                val slot = (syntheticCounter.getAndIncrement() and 0x7FFFFFFF) % (15 * 254)
+                val b2 = 1 + (slot / 254)
+                val b3 = 1 + (slot % 254)
                 val ipBytes = byteArrayOf(198.toByte(), 18, b2.toByte(), b3.toByte())
                 val addr = InetAddress.getByAddress(hostname, ipBytes)
                 val key = addr.hostAddress

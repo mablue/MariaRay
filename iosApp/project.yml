@@ -1,0 +1,69 @@
+name: MariaRay
+options:
+  bundleIdPrefix: com.mariaray
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "15.4"
+
+packages: {}
+
+targets:
+  MariaRay:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: MariaRay
+    dependencies:
+      - target: MariaRayTunnel
+      - framework: ../shared/build/XCFrameworks/release/Shared.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mariaray.ios
+        INFOPLIST_FILE: MariaRay/Info.plist
+        CODE_SIGN_ENTITLEMENTS: MariaRay/MariaRay.entitlements
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_BITCODE: NO
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-framework"
+          - "Shared"
+        FRAMEWORK_SEARCH_PATHS:
+          - "$(inherited)"
+          - "../shared/build/XCFrameworks/release"
+    entitlements:
+      path: MariaRay/MariaRay.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.mariaray.ios
+        com.apple.developer.networking.networkextension:
+          - packet-tunnel-provider
+
+  MariaRayTunnel:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: TunnelExtension
+    dependencies:
+      - framework: ../shared/build/XCFrameworks/release/Shared.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mariaray.ios.tunnel
+        INFOPLIST_FILE: TunnelExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: TunnelExtension/TunnelExtension.entitlements
+        SWIFT_VERSION: "5.9"
+        ENABLE_BITCODE: NO
+        FRAMEWORK_SEARCH_PATHS:
+          - "$(inherited)"
+          - "../shared/build/XCFrameworks/release"
+    entitlements:
+      path: TunnelExtension/TunnelExtension.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.mariaray.ios
+        com.apple.developer.networking.networkextension:
+          - packet-tunnel-provider

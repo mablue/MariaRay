@@ -150,12 +150,14 @@ object SubscriptionContentParser {
             )
         }
 
-        // Guard against blog/documentation/README HTML pages that only explain protocols with 1 example URI
-        if (!explicitSingleImport && isHtmlDoc && !isTelegram && parsedList.size < 2) {
+        // Guard against blog/documentation/README pages that only explain protocols with 1 example URI
+        if (!explicitSingleImport && !isTelegram && parsedList.size < 2 &&
+            (isHtmlDoc || looksLikeMarkdownOrCodeNoise(normalizedText))
+        ) {
             return ClassifiedSubscription(
                 SubscriptionContentKind.NON_SUBSCRIPTION_NOISE,
                 emptyList(),
-                "HTML article mentions protocol with only ${parsedList.size} example link"
+                "Documentation/code page contains only ${parsedList.size} example link"
             )
         }
 
@@ -164,6 +166,14 @@ object SubscriptionContentParser {
             proxies = parsedList,
             reason = "URI list (${parsedList.size} nodes)"
         )
+    }
+
+    private fun looksLikeMarkdownOrCodeNoise(text: String): Boolean {
+        val sample = text.take(4096)
+        val lines = sample.lines()
+        if (lines.size <= 2) return false
+        val codeOrDocMarkers = listOf("```", "## ", "### ", "import ", "func ", "def ", "class ", "const ", "function ")
+        return codeOrDocMarkers.any { sample.contains(it) }
     }
 
     fun isGenuineProxyUri(uri: String): Boolean {
@@ -179,8 +189,9 @@ object SubscriptionContentParser {
 
     private fun isPlaceholderProxy(parsed: ParsedProxy, rawUri: String): Boolean {
         val h = parsed.host.trim().lowercase()
+        if (h.isBlank() || (!h.contains('.') && !h.contains(':'))) return true
         if (h in PLACEHOLDER_HOSTS) return true
-        if (h.endsWith(".example") || h.endsWith(".invalid") || h.endsWith(".localhost")) return true
+        if (h.endsWith(".example") || h.endsWith(".invalid") || h.endsWith(".localhost") || h.endsWith(".local")) return true
         if (h.contains('<') || h.contains('>') || h.contains('{') || h.contains('}') || h.contains('*')) return true
         val lowerUri = rawUri.lowercase()
         if (PLACEHOLDER_SECRETS.any { lowerUri.contains(it) }) return true

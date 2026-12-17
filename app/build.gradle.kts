@@ -171,8 +171,15 @@ dependencies {
     // Preferences DataStore
     implementation("androidx.datastore:datastore-preferences:1.1.1")
 
-    // Pure-Kotlin/Java QR code bitmap generation
+    // Pure-Kotlin/Java QR code bitmap generation & offline decoding
     implementation("com.google.zxing:core:3.5.3")
+
+    // CameraX 1.3.4 (compileSdk 34 compatible) for live camera QR scanning
+    val cameraxVersion = "1.3.4"
+    implementation("androidx.camera:camera-core:$cameraxVersion")
+    implementation("androidx.camera:camera-camera2:$cameraxVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
+    implementation("androidx.camera:camera-view:$cameraxVersion")
 
     // In-process JNI hev-socks5-tunnel bridging VpnService TUN FD to SOCKS5 without CLOEXEC issues
     // runtimeOnly isolates its Kotlin 2.2.0 metadata from Kotlin 2.0.20 compile & AGP Lint analysis
@@ -186,28 +193,27 @@ val skipLocalCoreDownload = providers.gradleProperty("skipLocalCoreDownload").or
 
 val ensureArm64Cores by tasks.registering {
     group = "build setup"
-    description = "Ensures arm64-v8a sing-box and Xray native core binaries are bundled in jniLibs"
-    val jniDir = file("src/main/jniLibs/arm64-v8a")
-    val singBoxOut = File(jniDir, "libsingbox.so")
-    val xrayOut = File(jniDir, "libxray.so")
+    description = "Ensures arm64-v8a and x86_64 sing-box and Xray native core binaries are bundled in jniLibs"
+    val targetAbis = listOf("arm64-v8a", "x86_64")
 
     onlyIf {
-        !skipLocalCoreDownload &&
-            (!singBoxOut.exists() || singBoxOut.length() < 1_000_000L ||
-                !xrayOut.exists() || xrayOut.length() < 1_000_000L)
+        !skipLocalCoreDownload && targetAbis.any { abi ->
+            val dir = file("src/main/jniLibs/$abi")
+            val sb = File(dir, "libsingbox.so")
+            val xr = File(dir, "libxray.so")
+            !sb.exists() || sb.length() < 1_000_000L || !xr.exists() || xr.length() < 1_000_000L
+        }
     }
 
     doLast {
-        jniDir.mkdirs()
-
         fun openFollowingRedirects(urlStr: String, followAll: Boolean = true): HttpURLConnection {
             var current = urlStr
             repeat(6) {
                 val conn = (URI.create(current).toURL().openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
                     connectTimeout = 15_000
-                    readTimeout = 45_000
-                    setRequestProperty("User-Agent", "MariaRay-Gradle-CoreSync/2.1")
+                    readTimeout = 60_000
+                    setRequestProperty("User-Agent", "MariaRay-Gradle-CoreSync/2.2")
                 }
                 val code = conn.responseCode
                 if (!followAll && code in 300..399) return conn
@@ -234,102 +240,128 @@ val ensureArm64Cores by tasks.registering {
             }
         }
 
-        if (!xrayOut.exists() || xrayOut.length() < 1_000_000L) {
-            val xrayTag = resolveLatestTag("XTLS/Xray-core", "v25.3.6")
-            val xrayUrl = "https://github.com/XTLS/Xray-core/releases/download/$xrayTag/Xray-linux-arm64-v8a.zip"
-            logger.lifecycle("MariaRay: Downloading Xray-core ($xrayTag) arm64-v8a...")
-            val conn = openFollowingRedirects(xrayUrl)
-            require(conn.responseCode in 200..299) { "Xray download failed HTTP ${conn.responseCode} from $xrayUrl" }
-            var extracted = false
-            ZipInputStream(conn.inputStream.buffered()).use { zis ->
-                while (true) {
-                    val entry = zis.nextEntry ?: break
-                    if (!entry.isDirectory && entry.name.substringAfterLast('/') == "xray") {
-                        val tmp = File(jniDir, "libxray.so.tmp")
-                        tmp.outputStream().buffered().use { out -> zis.copyTo(out) }
-                        if (!tmp.renameTo(xrayOut)) {
-                            tmp.copyTo(xrayOut, overwrite = true)
-                            tmp.delete()
-                        }
-                        xrayOut.setExecutable(true, false)
-                        extracted = true
-                        break
+        val xrayTag by lazy { resolveLatestTag("XTLS/Xray-core", "v25.3.6") }
+        val sbTag by lazy { resolveLatestTag("SagerNet/sing-box", "v1.11.4") }
+
+        for (abi in targetAbis) {
+            val jniDir = file("src/main/jniLibs/$abi")
+            jniDir.mkdirs()
+            val singBoxOut = File(jniDir, "libsingbox.so")
+            val xrayOut = File(jniDir, "libxray.so")
+
+            if (!xrayOut.exists() || xrayOut.length() < 1_000_000L) {
+                val xrayAssetNames = if (abi == "arm64-v8a") {
+                    listOf("Xray-android-arm64-v8a.zip", "Xray-linux-arm64-v8a.zip")
+                } else {
+                    listOf("Xray-android-amd64.zip", "Xray-linux-64.zip")
+                }
+                var extracted = false
+                for (asset in xrayAssetNames) {
+                    val xrayUrl = "https://github.com/XTLS/Xray-core/releases/download/$xrayTag/$asset"
+                    val conn = openFollowingRedirects(xrayUrl)
+                    if (conn.responseCode !in 200..299) {
+                        conn.disconnect()
+                        continue
                     }
-                }
-            }
-            conn.disconnect()
-            require(extracted) { "xray binary not found in $xrayUrl" }
-        }
-
-        if (!singBoxOut.exists() || singBoxOut.length() < 1_000_000L) {
-            val sbTag = resolveLatestTag("SagerNet/sing-box", "v1.11.4")
-            val sbVer = sbTag.removePrefix("v")
-            val candidates = listOf(
-                "https://github.com/SagerNet/sing-box/releases/download/$sbTag/sing-box-$sbVer-android-arm64.tar.gz",
-                "https://github.com/SagerNet/sing-box/releases/download/$sbTag/sing-box-$sbVer-linux-arm64.tar.gz"
-            )
-            var extracted = false
-            for (sbUrl in candidates) {
-                val conn = openFollowingRedirects(sbUrl)
-                if (conn.responseCode !in 200..299) {
-                    conn.disconnect()
-                    continue
-                }
-                logger.lifecycle("MariaRay: Downloading sing-box ($sbTag) from $sbUrl...")
-                GZIPInputStream(conn.inputStream.buffered()).use { gzis ->
-                    val header = ByteArray(512)
-                    while (true) {
-                        var readTotal = 0
-                        while (readTotal < 512) {
-                            val r = gzis.read(header, readTotal, 512 - readTotal)
-                            if (r <= 0) break
-                            readTotal += r
+                    logger.lifecycle("MariaRay: Downloading Xray-core ($xrayTag) $abi from $asset...")
+                    ZipInputStream(conn.inputStream.buffered()).use { zis ->
+                        while (true) {
+                            val entry = zis.nextEntry ?: break
+                            if (!entry.isDirectory && entry.name.substringAfterLast('/') == "xray") {
+                                val tmp = File(jniDir, "libxray.so.tmp")
+                                tmp.outputStream().buffered().use { out -> zis.copyTo(out) }
+                                if (!tmp.renameTo(xrayOut)) {
+                                    tmp.copyTo(xrayOut, overwrite = true)
+                                    tmp.delete()
+                                }
+                                xrayOut.setExecutable(true, false)
+                                extracted = true
+                                break
+                            }
                         }
-                        if (readTotal < 512 || header.all { it == 0.toByte() }) break
-                        val name = String(header, 0, 100, Charsets.US_ASCII).trim('\u0000', ' ')
-                        val sizeStr = String(header, 124, 12, Charsets.US_ASCII).trim('\u0000', ' ')
-                        val size = sizeStr.toLongOrNull(8) ?: 0L
-                        val typeFlag = header[156].toInt().toChar()
-                        val isTarget = (typeFlag == '0' || typeFlag == '\u0000') &&
-                            name.substringAfterLast('/') == "sing-box" && size > 1_000_000L
+                    }
+                    conn.disconnect()
+                    if (extracted) break
+                }
+                require(extracted) { "xray binary not found for $abi ($xrayTag)" }
+            }
 
-                        if (isTarget) {
-                            val tmp = File(jniDir, "libsingbox.so.tmp")
-                            tmp.outputStream().buffered().use { out ->
-                                val buf = ByteArray(16 * 1024)
-                                var rem = size
+            if (!singBoxOut.exists() || singBoxOut.length() < 1_000_000L) {
+                val sbVer = sbTag.removePrefix("v")
+                val candidates = if (abi == "arm64-v8a") {
+                    listOf(
+                        "https://github.com/SagerNet/sing-box/releases/download/$sbTag/sing-box-$sbVer-android-arm64.tar.gz",
+                        "https://github.com/SagerNet/sing-box/releases/download/$sbTag/sing-box-$sbVer-linux-arm64.tar.gz"
+                    )
+                } else {
+                    listOf(
+                        "https://github.com/SagerNet/sing-box/releases/download/$sbTag/sing-box-$sbVer-android-amd64.tar.gz",
+                        "https://github.com/SagerNet/sing-box/releases/download/$sbTag/sing-box-$sbVer-linux-amd64.tar.gz"
+                    )
+                }
+                var extracted = false
+                for (sbUrl in candidates) {
+                    val conn = openFollowingRedirects(sbUrl)
+                    if (conn.responseCode !in 200..299) {
+                        conn.disconnect()
+                        continue
+                    }
+                    logger.lifecycle("MariaRay: Downloading sing-box ($sbTag) $abi from $sbUrl...")
+                    GZIPInputStream(conn.inputStream.buffered()).use { gzis ->
+                        val header = ByteArray(512)
+                        while (true) {
+                            var readTotal = 0
+                            while (readTotal < 512) {
+                                val r = gzis.read(header, readTotal, 512 - readTotal)
+                                if (r <= 0) break
+                                readTotal += r
+                            }
+                            if (readTotal < 512 || header.all { it == 0.toByte() }) break
+                            val name = String(header, 0, 100, Charsets.US_ASCII).trim('\u0000', ' ')
+                            val sizeStr = String(header, 124, 12, Charsets.US_ASCII).trim('\u0000', ' ')
+                            val size = sizeStr.toLongOrNull(8) ?: 0L
+                            val typeFlag = header[156].toInt().toChar()
+                            val isTarget = (typeFlag == '0' || typeFlag == '\u0000') &&
+                                name.substringAfterLast('/') == "sing-box" && size > 1_000_000L
+
+                            if (isTarget) {
+                                val tmp = File(jniDir, "libsingbox.so.tmp")
+                                tmp.outputStream().buffered().use { out ->
+                                    val buf = ByteArray(16 * 1024)
+                                    var rem = size
+                                    while (rem > 0) {
+                                        val r = gzis.read(buf, 0, minOf(buf.size.toLong(), rem).toInt())
+                                        if (r <= 0) break
+                                        out.write(buf, 0, r)
+                                        rem -= r
+                                    }
+                                }
+                                if (!tmp.renameTo(singBoxOut)) {
+                                    tmp.copyTo(singBoxOut, overwrite = true)
+                                    tmp.delete()
+                                }
+                                singBoxOut.setExecutable(true, false)
+                                extracted = true
+                                break
+                            } else if (size > 0) {
+                                val padded = ((size + 511) / 512) * 512
+                                var rem = padded
+                                val skipBuf = ByteArray(8192)
                                 while (rem > 0) {
-                                    val r = gzis.read(buf, 0, minOf(buf.size.toLong(), rem).toInt())
+                                    val r = gzis.read(skipBuf, 0, minOf(skipBuf.size.toLong(), rem).toInt())
                                     if (r <= 0) break
-                                    out.write(buf, 0, r)
                                     rem -= r
                                 }
                             }
-                            if (!tmp.renameTo(singBoxOut)) {
-                                tmp.copyTo(singBoxOut, overwrite = true)
-                                tmp.delete()
-                            }
-                            singBoxOut.setExecutable(true, false)
-                            extracted = true
-                            break
-                        } else if (size > 0) {
-                            val padded = ((size + 511) / 512) * 512
-                            var rem = padded
-                            val skipBuf = ByteArray(8192)
-                            while (rem > 0) {
-                                val r = gzis.read(skipBuf, 0, minOf(skipBuf.size.toLong(), rem).toInt())
-                                if (r <= 0) break
-                                rem -= r
-                            }
                         }
                     }
+                    conn.disconnect()
+                    if (extracted) break
                 }
-                conn.disconnect()
-                if (extracted) break
+                require(extracted) { "sing-box binary could not be extracted for $abi ($sbTag)" }
             }
-            require(extracted) { "sing-box binary could not be extracted for $sbTag" }
+            logger.lifecycle("MariaRay cores ready ($abi): libsingbox.so=${singBoxOut.length()}B, libxray.so=${xrayOut.length()}B")
         }
-        logger.lifecycle("MariaRay cores ready: libsingbox.so=${singBoxOut.length()}B, libxray.so=${xrayOut.length()}B")
     }
 }
 

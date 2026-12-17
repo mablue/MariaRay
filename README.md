@@ -1,58 +1,48 @@
-# MariaRay
+# MariaRay Multiplatform
 
-Simple V2Ray/Shadowsocks config filter for Android.
+Full censorship-bypass, proxy discovery, multi-factor node verification, **Freedom Bridge LAN sharing**, and **Serverless Nostr Mesh** suite built with **Kotlin Multiplatform + Compose Multiplatform** across **Android, Windows, Linux, macOS, and iOS**.
 
-## Features
-- Accepts: Sub URL, base64 subscription text, or single configs (ss / vmess / vless / trojan)
-- 3-stage filter: TCP -> HTTP (multi-probe) -> speed
-- uTLS fingerprint (chrome by default), ALPN, reality, flow support
-- Debug report with 25+ tests
-- Sub link search (GitHub repos + DuckDuckGo, no login required)
-- Copy filtered configs to clipboard
-- Runs in a foreground service (survives backgrounding)
-- Auto-incrementing versionCode from github.run_number
+## Supported Platforms
 
-## Signing
+| Platform | Module / Project | Tunnel Engine & OS Integration | Package Outputs |
+|---|---|---|---|
+| **Android** | `:app` | `VpnService` + JNI `hev-socks5-tunnel` + Dual Core (`sing-box` & `Xray-core`) | Split APKs, Universal APK, AAB, Cafe Bazaar `.bin` |
+| **Windows** | `:desktopApp` | Subprocess `sing-box` / `xray` + WinINet Registry System Proxy + Freedom Bridge | `.msi` Installer, Portable `.zip` |
+| **Linux** | `:desktopApp` | Subprocess `sing-box` / `xray` + GNOME `gsettings` Proxy + Freedom Bridge | `.deb` Package, `.tar.gz` |
+| **macOS** | `:desktopApp` | Subprocess `sing-box` / `xray` + `networksetup` System Proxy + Freedom Bridge | `.dmg` Disk Image, `.app.zip` |
+| **iOS / iPadOS** | `iosApp/` + `:shared` | SwiftUI + `ComposeUIViewController` + `NEPacketTunnelProvider` + `Shared.xcframework` | Unsigned `.ipa`, `Shared.xcframework` |
 
-All builds use a stable keystore committed to this repo. Future APKs install over previous ones without uninstalling.
+## Shared Multiplatform Capabilities (`:shared`)
 
-### Credentials
+- **Protocol & Config Parser**: `VLESS` (Reality/Vision/XHTTP/gRPC/WS), `VMess`, `Trojan`, `Shadowsocks`, `ShadowsocksR`, `Hysteria2`, `TUIC`, `WireGuard`, `SSH`, `SOCKS5`, `HTTP`, Clash Meta YAML, and Sing-Box JSON.
+- **Content-Verified Multi-Source Discovery**: Searches GitHub, DuckDuckGo, and public Telegram web channels and inspects actual file contents before importing (filters out non-proxy noise repositories).
+- **Multi-Factor Proxy Sorter**: Sort by Smart Verified, Ping, Speed, Unlocked Services (`Gemini`, `AI Studio`, `Colab`, `Kaggle`, `ChatGPT`, `YouTube`, `GitHub`, etc.), Recent, or Combined 2-Factor scoring with favorite pinning.
+- **Serverless Mesh & Nostr Chat**:
+  - Embedded RFC-6455 Nostr relay (`ws://<LAN-IP>:4848`) + UDP multicast LAN discovery (`:4849`) + BIP-340 Schnorr signing & AES-256-GCM Guard rooms (`mray://room?...`).
+  - Guard Share menu (Best Single Proxy, All Verified List, Pick One Proxy) + minified collapsible chat bundles.
+- **PolyMorph & Anti-DPI Shield**: Configurable TLS SNI micro-split, multi-chunk fragmentation, uTLS fingerprints, and 6-language UI (`EN`, `FA` RTL, `AR` RTL, `RU`, `TR`, `ZH`).
 
-| Field | Value |
-|-------|-------|
-| Keystore file | app/mariaray.jks |
-| Alias | mariaray |
-| Store password | MariaRay2024! |
-| Key password | MariaRay2024! |
-| Validity | 10000 days |
-| DN | CN=MariaRay, OU=Dev, O=MariaRay, L=Tehran, S=Tehran, C=IR |
+## Local Build Commands
 
-### First-time migration
+### Android
+```bash
+./gradlew :app:assembleDebug
+```
 
-If you have an older MariaRay installed (signed with the auto-generated GitHub Actions debug key), uninstall it once:
+### Desktop (Windows / Linux / macOS)
+```bash
+./gradlew :desktopApp:run
+# Or package native installers on host OS:
+./gradlew :desktopApp:packageDistributionForCurrentOS
+```
 
-- Settings -> Apps -> MariaRay -> Uninstall
-- Or: adb uninstall com.mariaray.app
+### iOS Framework & Xcode Project (macOS)
+```bash
+./gradlew :shared:assembleSharedXCFramework -PenableIos=true
+cd iosApp && xcodegen generate
+```
 
-Then install the new APK. All future updates work in place.
+## GitHub Actions Workflows
 
-### Verifying APK signature
-
-Run these two commands and compare the SHA256:
-
-~~~bash
-keytool -list -v -keystore app/mariaray.jks -storepass 'MariaRay2024!' | grep SHA256
-apksigner verify --print-certs app-release.apk
-~~~
-
-The SHA256 must match.
-
-## Build
-
-Push to any branch. GitHub Actions builds app-release.apk and uploads it as the mariaray artifact.
-
-versionCode = github.run_number, versionName = 1.(run_number)
-
-## Security note
-
-The keystore is intentionally public so that anyone can rebuild the app and updates install over each other. Do not reuse this keystore for any other app. If MariaRay ever becomes security-sensitive, move the keystore to GitHub Secrets and inject it in CI.
+- `.github/workflows/build.yml`: Builds signed split APKs, Google Play & Cafe Bazaar AABs, signed `.bin`, and universal APK (`latest-apk`).
+- `.github/workflows/multiplatform.yml`: Builds native Windows (`.msi`/`.zip`), Linux (`.deb`/`.tar.gz`), macOS (`.dmg`/`.app.zip`), and iOS (`.ipa`/`Shared.xcframework`) releases (`latest-multiplatform`).

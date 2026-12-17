@@ -34,11 +34,16 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,12 +73,14 @@ import com.mariaray.app.data.model.SanctionedService
 import com.mariaray.app.data.model.ServiceStatus
 import com.mariaray.app.data.model.TwoFactorCombineMethod
 import com.mariaray.app.ui.components.QrCodeDialog
+import com.mariaray.app.ui.components.QrScannerDialog
 import com.mariaray.app.ui.components.ServiceReachabilityBadges
 import com.mariaray.app.ui.components.serviceIcon
 import com.mariaray.app.ui.i18n.S
 import com.mariaray.app.ui.theme.JetBrainsMonoFamily
 import com.mariaray.app.ui.theme.MariaColors
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProxiesScreen(
     proxies: List<ProxyNodeEntity>,
@@ -91,6 +98,10 @@ fun ProxiesScreen(
     onRecheckServices: (ProxyNodeEntity) -> Unit,
     onEditConfig: (ProxyNodeEntity, String) -> Unit,
     onCopyUri: (String) -> Unit,
+    onShareProxyList: (List<ProxyNodeEntity>, Boolean) -> Unit = { _, _ -> },
+    onCopyProxyList: (List<ProxyNodeEntity>) -> Unit = {},
+    onShareText: (String, String) -> Unit = { _, _ -> },
+    onQrScanned: (String) -> Unit = {},
     onClearAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -98,7 +109,9 @@ fun ProxiesScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedService by remember { mutableStateOf<SanctionedService?>(null) }
     var showSortDialog by remember { mutableStateOf(false) }
-    var qrNode by remember { mutableStateOf<ProxyNodeEntity?>(null) }
+    var showShareMenu by remember { mutableStateOf(false) }
+    var showQrScanner by remember { mutableStateOf(false) }
+    var qrPayload by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editNode by remember { mutableStateOf<ProxyNodeEntity?>(null) }
 
     val serviceMaps = remember(proxies) {
@@ -166,66 +179,231 @@ fun ProxiesScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (serviceScanState.isScanning) MariaColors.LuminousCyan.copy(alpha = 0.2f)
+                    else MariaColors.ElectricViolet.copy(alpha = 0.22f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (serviceScanState.isScanning) MariaColors.LuminousCyan else MariaColors.ElectricViolet
+                    ),
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 104.dp, minHeight = 48.dp)
+                        .testTag("scan_services_button")
+                        .clickable(
+                            onClick = if (serviceScanState.isScanning) onStopScanServices else onScanServices
+                        )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        if (serviceScanState.isScanning) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = MariaColors.LuminousCyan
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Scan apps",
+                                tint = MariaColors.LuminousCyan,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = when {
+                                serviceScanState.isScanning && serviceScanState.total > 0 ->
+                                    "${serviceScanState.scanned}/${serviceScanState.total}"
+                                serviceScanState.isScanning -> str.probing
+                                else -> str.scanApps
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MariaColors.InkPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MariaColors.SurfaceNavy,
+                    border = BorderStroke(1.dp, MariaColors.LuminousCyan.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("scan_qr_proxies_button")
+                        .clickable { showQrScanner = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = str.scanQr,
+                            tint = MariaColors.LuminousCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = str.scanQr,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MariaColors.InkPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                Box {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (serviceScanState.isScanning) MariaColors.LuminousCyan.copy(alpha = 0.2f)
-                        else MariaColors.ElectricViolet.copy(alpha = 0.22f),
+                        color = MariaColors.SurfaceNavy,
                         border = BorderStroke(
                             1.dp,
-                            if (serviceScanState.isScanning) MariaColors.LuminousCyan else MariaColors.ElectricViolet
+                            if (proxies.isNotEmpty()) MariaColors.EmeraldSignal.copy(alpha = 0.45f)
+                            else MariaColors.BorderHairline
                         ),
                         modifier = Modifier
-                            .widthIn(min = 104.dp)
-                            .testTag("scan_services_button")
-                            .clickable(
-                                onClick = if (serviceScanState.isScanning) onStopScanServices else onScanServices
-                            )
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("share_proxies_button")
+                            .clickable(enabled = proxies.isNotEmpty()) { showShareMenu = true }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (serviceScanState.isScanning) {
-                                androidx.compose.material3.CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MariaColors.LuminousCyan
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Scan apps",
-                                    tint = MariaColors.LuminousCyan,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            Spacer(Modifier.width(5.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = str.shareProxyList,
+                                tint = if (proxies.isNotEmpty()) MariaColors.EmeraldSignal else MariaColors.InkMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = when {
-                                    serviceScanState.isScanning && serviceScanState.total > 0 ->
-                                        "${serviceScanState.scanned}/${serviceScanState.total}"
-                                    serviceScanState.isScanning -> str.probing
-                                    else -> str.scanApps
-                                },
+                                text = str.shareProxyList,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MariaColors.InkPrimary,
+                                color = if (proxies.isNotEmpty()) MariaColors.InkPrimary else MariaColors.InkMuted,
                                 maxLines = 1,
                                 softWrap = false
                             )
                         }
                     }
-                    IconButton(
-                        onClick = onClearAll,
-                        modifier = Modifier.testTag("clear_proxies_button")
+
+                    DropdownMenu(
+                        expanded = showShareMenu,
+                        onDismissRequest = { showShareMenu = false },
+                        containerColor = MariaColors.SurfaceElevated
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteSweep,
-                            contentDescription = "Clear cached proxies",
-                            tint = MariaColors.InkSecondary
+                        val visibleList = filteredAndSorted
+                        val exportSource = visibleList.ifEmpty { proxies }
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = String.format(str.shareCurrentListFmt, visibleList.size),
+                                    color = MariaColors.InkPrimary
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Share, contentDescription = null, tint = MariaColors.EmeraldSignal)
+                            },
+                            enabled = visibleList.isNotEmpty(),
+                            modifier = Modifier.testTag("share_visible_proxies_item"),
+                            onClick = {
+                                showShareMenu = false
+                                onShareProxyList(visibleList, false)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = String.format(str.shareAllVerifiedFmt, proxies.size),
+                                    color = MariaColors.InkPrimary
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Share, contentDescription = null, tint = MariaColors.LuminousCyan)
+                            },
+                            enabled = proxies.isNotEmpty(),
+                            modifier = Modifier.testTag("share_all_proxies_item"),
+                            onClick = {
+                                showShareMenu = false
+                                onShareProxyList(proxies, false)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(str.shareBase64Sub, color = MariaColors.InkPrimary) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Share, contentDescription = null, tint = MariaColors.ElectricViolet)
+                            },
+                            enabled = exportSource.isNotEmpty(),
+                            modifier = Modifier.testTag("share_base64_proxies_item"),
+                            onClick = {
+                                showShareMenu = false
+                                onShareProxyList(exportSource, true)
+                            }
+                        )
+                        HorizontalDivider(color = MariaColors.BorderHairline)
+                        DropdownMenuItem(
+                            text = { Text(str.copyAllLinks, color = MariaColors.InkPrimary) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = MariaColors.LuminousCyan)
+                            },
+                            enabled = exportSource.isNotEmpty(),
+                            modifier = Modifier.testTag("copy_all_proxies_item"),
+                            onClick = {
+                                showShareMenu = false
+                                onCopyProxyList(exportSource)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(str.listQrCode, color = MariaColors.InkPrimary) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = MariaColors.InkPrimary)
+                            },
+                            enabled = exportSource.isNotEmpty(),
+                            modifier = Modifier.testTag("qr_list_proxies_item"),
+                            onClick = {
+                                showShareMenu = false
+                                val qrLines = buildString {
+                                    for (node in exportSource) {
+                                        val next = node.rawUri.trim()
+                                        if (next.isEmpty()) continue
+                                        if (length + next.length + 1 > 1800) break
+                                        if (isNotEmpty()) append('\n')
+                                        append(next)
+                                    }
+                                }.ifBlank { exportSource.firstOrNull()?.rawUri.orEmpty() }
+                                if (qrLines.isNotBlank()) {
+                                    qrPayload = str.shareProxyList to qrLines
+                                }
+                            }
                         )
                     }
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                IconButton(
+                    onClick = onClearAll,
+                    modifier = Modifier.testTag("clear_proxies_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteSweep,
+                        contentDescription = "Clear cached proxies",
+                        tint = MariaColors.InkSecondary
+                    )
                 }
             }
 
@@ -458,9 +636,10 @@ fun ProxiesScreen(
                             onConnect = { onConnectNode(node) },
                             onFavorite = { onToggleFavorite(node) },
                             onRecheck = { onRecheckServices(node) },
-                            onQr = { qrNode = node },
+                            onQr = { qrPayload = node.remark to node.rawUri },
                             onEdit = { editNode = node },
-                            onCopy = { onCopyUri(node.rawUri) }
+                            onCopy = { onCopyUri(node.rawUri) },
+                            onShare = { onShareText(node.remark, node.rawUri) }
                         )
                     }
                 }
@@ -468,15 +647,29 @@ fun ProxiesScreen(
         }
     }
 
-    qrNode?.let { n ->
+    qrPayload?.let { (title, content) ->
         QrCodeDialog(
-            title = n.remark,
-            content = n.rawUri,
+            title = title,
+            content = content,
             onCopy = {
-                onCopyUri(n.rawUri)
-                qrNode = null
+                onCopyUri(content)
+                qrPayload = null
             },
-            onDismiss = { qrNode = null }
+            onShare = {
+                onShareText(title, content)
+                qrPayload = null
+            },
+            onDismiss = { qrPayload = null }
+        )
+    }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            onResult = { scanned ->
+                showQrScanner = false
+                onQrScanned(scanned)
+            },
+            onDismiss = { showQrScanner = false }
         )
     }
 
@@ -748,6 +941,7 @@ private fun ProxySortDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProxyNodeCard(
     node: ProxyNodeEntity,
@@ -759,7 +953,8 @@ private fun ProxyNodeCard(
     onRecheck: () -> Unit,
     onQr: () -> Unit,
     onEdit: () -> Unit,
-    onCopy: () -> Unit
+    onCopy: () -> Unit,
+    onShare: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -837,60 +1032,76 @@ private fun ProxyNodeCard(
                 showUnknownPlaceholder = true
             )
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onFavorite, modifier = Modifier.size(38.dp)) {
-                    Icon(
-                        imageVector = if (node.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = "Favorite proxy",
-                        tint = if (node.isFavorite) MariaColors.CoralError else MariaColors.InkSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.Start,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    IconButton(onClick = onFavorite) {
+                        Icon(
+                            imageVector = if (node.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = "Favorite proxy",
+                            tint = if (node.isFavorite) MariaColors.CoralError else MariaColors.InkSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(onClick = onRecheck, enabled = !isRechecking) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Check sanctioned services",
+                            tint = if (isRechecking) MariaColors.LuminousCyan else MariaColors.InkSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(onClick = onQr) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCode2,
+                            contentDescription = "QR code",
+                            tint = MariaColors.InkSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(onClick = onShare) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = S.share,
+                            tint = MariaColors.InkSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(onClick = onEdit) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Edit config",
+                            tint = MariaColors.InkSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(onClick = onCopy) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Copy config URI",
+                            tint = MariaColors.InkSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
-                IconButton(onClick = onRecheck, enabled = !isRechecking, modifier = Modifier.size(38.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Check sanctioned services",
-                        tint = if (isRechecking) MariaColors.LuminousCyan else MariaColors.InkSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                IconButton(onClick = onQr, modifier = Modifier.size(38.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.QrCode2,
-                        contentDescription = "QR code",
-                        tint = MariaColors.InkSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                IconButton(onClick = onEdit, modifier = Modifier.size(38.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = "Edit config",
-                        tint = MariaColors.InkSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                IconButton(onClick = onCopy, modifier = Modifier.size(38.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = "Copy config URI",
-                        tint = MariaColors.InkSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(6.dp))
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = if (isActive) MariaColors.EmeraldSignal else MariaColors.ElectricViolet,
-                    modifier = Modifier.clickable(onClick = onConnect)
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clickable(onClick = onConnect)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(

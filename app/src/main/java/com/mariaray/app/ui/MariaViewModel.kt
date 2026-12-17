@@ -74,12 +74,30 @@ data class ServiceScanState(
     val statusText: String = ""
 )
 
+enum class MeshProxyShareMode {
+    BEST_SINGLE,
+    SPECIFIC_SINGLE,
+    ALL_LIST
+}
+
+enum class QrScanTarget {
+    AUTO,
+    PROXIES,
+    MESH_PEER,
+    NOSTR_RELAY,
+    DISCOVER
+}
+
 class MariaViewModel(app: Application) : AndroidViewModel(app) {
     private val db = MariaDatabase.get(app)
     private val prefs = UserPreferencesRepository(app)
     private val runner = DualCoreRunner(app)
     private val filterEngine = FastFilterEngine(app)
     private val meshManager = MeshNetworkManager.getInstance(app)
+    private val qrHttpClient = okhttp3.OkHttpClient.Builder()
+        .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
     private var serviceScanJob: Job? = null
     private var rerankJob: Job? = null
 
@@ -102,6 +120,12 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _isSearching = MutableStateFlow(false)
     val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
+
+    private val _lastSearchedQuery = MutableStateFlow("")
+    val lastSearchedQuery: StateFlow<String> = _lastSearchedQuery.asStateFlow()
+
+    private val _verifyingSourceUrl = MutableStateFlow<String?>(null)
+    val verifyingSourceUrl: StateFlow<String?> = _verifyingSourceUrl.asStateFlow()
 
     private val _coreReleases = MutableStateFlow<List<CoreReleaseInfo>>(emptyList())
     val coreReleases: StateFlow<List<CoreReleaseInfo>> = _coreReleases.asStateFlow()
@@ -208,14 +232,14 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
         }
-        // Auto-reconnect Mesh fallbacks whenever VPN tunnel transitions to CONNECTED
+        // Auto-reconnect Mesh fallbacks whenever VPN tunnel transitions between CONNECTED and IDLE
         viewModelScope.launch {
             progress
-                .map { it.stage }
+                .map { it.stage to it.activeNodeId }
                 .distinctUntilChanged()
-                .collectLatest { stage ->
-                    if (stage == ConnectionStage.CONNECTED && meshState.value.isRunning) {
-                        delay(800L)
+                .collectLatest { (stage, _) ->
+                    if ((stage == ConnectionStage.CONNECTED || stage == ConnectionStage.IDLE) && meshState.value.isRunning) {
+                        delay(700L)
                         meshManager.syncAllPeersOnce(deepLanScan = false)
                     }
                 }
@@ -434,55 +458,174 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun importRawInput(input: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            prefs.saveCustomInput(input)
-            val classified = SubscriptionContentParser.classifyAndParse(
-                rawBody = input,
-                sourceHint = "INLINE",
-                explicitSingleImport = true
-            )
-            if (classified.proxies.isNotEmpty()) {
-                val entities = classified.proxies.take(600).map { p ->
-                    ProxyNodeEntity(
-                        fingerprint = p.fingerprint,
-                        rawUri = p.rawUri,
-                        remark = p.remark,
-                        protocol = p.protocol.name,
-                        host = p.host,
-                        port = p.port,
-                        transport = p.transport,
-                        security = p.security,
-                        preferredCore = p.preferredCore.name,
-                        sourceLabel = "Imported (${classified.kind.name})"
-                    )
-                }
-                entities.chunked(150).forEach { batch ->
-                    db.proxyDao().upsertAll(batch)
-                }
-                withContext(Dispatchers.Main) {
-                    toast("Imported ${entities.size} configs (${classified.reason})")
-                }
-            } else if (input.trim().startsWith("http")) {
-                addSource(input.trim(), "Custom Subscription", "CUSTOM")
-                withContext(Dispatchers.Main) { toast("Saved subscription URL") }
-            } else {
-                withContext(Dispatchers.Main) { toast("Saved input for next auto-filter") }
+            val trimmedAll = input.trim()
+            if (trimmedAll.isBlank()) {
+                withContext(Dispatchers.Main) { toast("Input is empty") }
+                return@launch
             }
+            prefs.saveCustomInput(input)
+
+            val lines = trimmedAll.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            val urlLines = lines.filter {
+                it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+            }.distinct().take(10)
+            val inlineText = lines.filterNot {
+                it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+            }.joinToString("\n")
+
+            var totalProxiesImported = 0
+            var verifiedUrlsAdded = 0
+            var rejectedUrls = 0
+            var lastRejectedReason = ""
+
+            if (inlineText.isNotBlank()) {
+                val classified = SubscriptionContentParser.classifyAndParse(
+                    rawBody = inlineText,
+                    sourceHint = "INLINE",
+                    explicitSingleImport = true
+                )
+                if (classified.proxies.isNotEmpty()) {
+                    val entities = classified.proxies.take(600).map { p ->
+                        ProxyNodeEntity(
+                            fingerprint = p.fingerprint,
+                            rawUri = p.rawUri,
+                            remark = p.remark,
+                            protocol = p.protocol.name,
+                            host = p.host,
+                            port = p.port,
+                            transport = p.transport,
+                            security = p.security,
+                            preferredCore = p.preferredCore.name,
+                            sourceLabel = "Imported (${classified.kind.name})"
+                        )
+                    }
+                    entities.chunked(150).forEach { db.proxyDao().upsertAll(it) }
+                    totalProxiesImported += entities.size
+                }
+            }
+
+            if (urlLines.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    toast("Inspecting ${urlLines.size} URL(s) before saving...")
+                }
+                for (u in urlLines) {
+                    val inspection = runCatching {
+                        MultiSourceHarvester.inspectAndVerifyUrl(
+                            rawUrl = u,
+                            suggestedTitle = "Custom Subscription",
+                            suggestedType = "CUSTOM",
+                            context = getApplication(),
+                            utlsFingerprint = settings.value.utlsFingerprint
+                        )
+                    }.getOrNull()
+
+                    if (inspection != null && inspection.isValid && inspection.proxies.isNotEmpty()) {
+                        db.sourceDao().upsertAll(
+                            listOf(
+                                SubscriptionSourceEntity(
+                                    url = inspection.normalizedUrl,
+                                    title = inspection.title,
+                                    sourceType = inspection.sourceType,
+                                    enabled = true,
+                                    lastUpdatedAt = System.currentTimeMillis()
+                                )
+                            )
+                        )
+                        val entities = inspection.proxies.take(600).map { p ->
+                            ProxyNodeEntity(
+                                fingerprint = p.fingerprint,
+                                rawUri = p.rawUri,
+                                remark = p.remark,
+                                protocol = p.protocol.name,
+                                host = p.host,
+                                port = p.port,
+                                transport = p.transport,
+                                security = p.security,
+                                preferredCore = p.preferredCore.name,
+                                sourceLabel = inspection.title
+                            )
+                        }
+                        entities.chunked(150).forEach { db.proxyDao().upsertAll(it) }
+                        verifiedUrlsAdded++
+                        totalProxiesImported += entities.size
+                    } else {
+                        rejectedUrls++
+                        lastRejectedReason = inspection?.reason ?: "No valid configs"
+                    }
+                }
+            }
+
+            val summary = buildString {
+                if (totalProxiesImported > 0) append("Imported $totalProxiesImported verified configs")
+                if (verifiedUrlsAdded > 0) {
+                    if (isNotEmpty()) append(" • ")
+                    append("Added $verifiedUrlsAdded verified feed(s)")
+                }
+                if (rejectedUrls > 0) {
+                    if (isNotEmpty()) append(" • ")
+                    append("Rejected $rejectedUrls URL(s) ($lastRejectedReason)")
+                }
+                if (isEmpty()) append("No valid proxy configs or subscription URLs found")
+            }
+            withContext(Dispatchers.Main) { toast(summary) }
         }
     }
 
     fun addSource(url: String, title: String, type: String) {
-        viewModelScope.launch {
-            db.sourceDao().upsertAll(
-                listOf(
-                    SubscriptionSourceEntity(
-                        url = url.trim(),
-                        title = title.ifBlank { url.take(40) },
-                        sourceType = type,
-                        enabled = true,
-                        lastUpdatedAt = System.currentTimeMillis()
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _verifyingSourceUrl.value = cleanUrl
+            try {
+                val inspection = runCatching {
+                    MultiSourceHarvester.inspectAndVerifyUrl(
+                        rawUrl = cleanUrl,
+                        suggestedTitle = title,
+                        suggestedType = type,
+                        context = getApplication(),
+                        utlsFingerprint = settings.value.utlsFingerprint
                     )
-                )
-            )
+                }.getOrNull()
+
+                if (inspection != null && inspection.isValid && inspection.proxies.isNotEmpty()) {
+                    db.sourceDao().upsertAll(
+                        listOf(
+                            SubscriptionSourceEntity(
+                                url = inspection.normalizedUrl,
+                                title = inspection.title,
+                                sourceType = inspection.sourceType,
+                                enabled = true,
+                                lastUpdatedAt = System.currentTimeMillis()
+                            )
+                        )
+                    )
+                    val entities = inspection.proxies.take(600).map { p ->
+                        ProxyNodeEntity(
+                            fingerprint = p.fingerprint,
+                            rawUri = p.rawUri,
+                            remark = p.remark,
+                            protocol = p.protocol.name,
+                            host = p.host,
+                            port = p.port,
+                            transport = p.transport,
+                            security = p.security,
+                            preferredCore = p.preferredCore.name,
+                            sourceLabel = inspection.title
+                        )
+                    }
+                    entities.chunked(150).forEach { db.proxyDao().upsertAll(it) }
+                    withContext(Dispatchers.Main) {
+                        toast("Verified & added: ${entities.size} configs (${inspection.kindLabel})")
+                    }
+                } else {
+                    val reason = inspection?.reason ?: "Verification failed"
+                    withContext(Dispatchers.Main) {
+                        toast("Skipped — no valid proxies found ($reason)")
+                    }
+                }
+            } finally {
+                _verifyingSourceUrl.value = null
+            }
         }
     }
 
@@ -504,6 +647,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     fun runAdvancedSearch(query: String) {
         viewModelScope.launch {
             _isSearching.value = true
+            _lastSearchedQuery.value = ""
             runCatching {
                 MultiSourceHarvester.advancedSearch(
                     query = query,
@@ -511,8 +655,15 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                     utlsFingerprint = settings.value.utlsFingerprint
                 )
             }
-                .onSuccess { _searchResults.value = it }
-                .onFailure { toast("Search error: ${it.message}") }
+                .onSuccess {
+                    _searchResults.value = it
+                    _lastSearchedQuery.value = query.trim().ifBlank { "auto" }
+                }
+                .onFailure {
+                    _searchResults.value = emptyList()
+                    _lastSearchedQuery.value = query.trim().ifBlank { "auto" }
+                    toast("Search error: ${it.message}")
+                }
             _isSearching.value = false
         }
     }
@@ -777,8 +928,13 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun syncMeshNow() {
         viewModelScope.launch(Dispatchers.IO) {
-            meshManager.refreshLocalIps()
-            meshManager.syncAllPeersOnce(deepLanScan = true)
+            if (!settings.value.meshAutoRelay) {
+                prefs.setMeshAutoRelay(true)
+            }
+            meshManager.connectAndSyncNow(
+                preferredPort = settings.value.meshRelayPort,
+                deepLanScan = true
+            )
         }
     }
 
@@ -828,19 +984,88 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun sendMeshMessage(text: String, attachBestProxy: Boolean = false) {
+    fun shareProxyList(
+        activityContext: Context,
+        nodes: List<ProxyNodeEntity>,
+        encodeBase64: Boolean = false
+    ) {
+        val uris = nodes.map { it.rawUri.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (uris.isEmpty()) {
+            toast("No proxies to share")
+            return
+        }
+        val joined = uris.joinToString("\n")
+        val payload = if (encodeBase64) {
+            android.util.Base64.encodeToString(joined.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+        } else {
+            joined
+        }
+        val subject = if (encodeBase64) {
+            "MariaRay Base64 Subscription (${uris.size} nodes)"
+        } else {
+            "MariaRay Proxy List (${uris.size} nodes)"
+        }
+        sharePlainText(activityContext, payload, subject)
+    }
+
+    fun copyProxyList(nodes: List<ProxyNodeEntity>) {
+        val uris = nodes.map { it.rawUri.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (uris.isEmpty()) {
+            toast("No proxies to copy")
+            return
+        }
+        copyToClipboard(uris.joinToString("\n"), "Copied ${uris.size} proxy links")
+    }
+
+    fun sendMeshProxySelection(
+        text: String,
+        mode: MeshProxyShareMode,
+        specificNode: ProxyNodeEntity? = null
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
-            val proxyUri = if (attachBestProxy) {
-                val best = proxies.value.firstOrNull { it.fingerprint == progress.value.activeNodeId }
-                    ?: proxies.value.firstOrNull { it.isVerified }
-                    ?: proxies.value.firstOrNull()
-                best?.rawUri.orEmpty()
-            } else ""
-            if (attachBestProxy && proxyUri.isBlank()) {
+            val all = proxies.value
+            val activeId = progress.value.activeNodeId
+            val sortedBest = all.sortedWith(
+                compareByDescending<ProxyNodeEntity> { it.fingerprint == activeId }
+                    .thenByDescending { it.isVerified }
+                    .thenBy { if (it.pingMs > 0) it.pingMs else Int.MAX_VALUE }
+            )
+
+            val attachedPayload = when (mode) {
+                MeshProxyShareMode.BEST_SINGLE -> sortedBest.firstOrNull()?.rawUri.orEmpty()
+                MeshProxyShareMode.SPECIFIC_SINGLE -> (specificNode ?: sortedBest.firstOrNull())?.rawUri.orEmpty()
+                MeshProxyShareMode.ALL_LIST -> {
+                    val chosen = mutableListOf<String>()
+                    var charCount = 0
+                    for (node in sortedBest) {
+                        val u = node.rawUri.trim()
+                        if (u.isEmpty()) continue
+                        if (chosen.size >= 45 || (charCount + u.length + 1 > 18_000 && chosen.isNotEmpty())) break
+                        chosen.add(u)
+                        charCount += u.length + 1
+                    }
+                    chosen.joinToString("\n")
+                }
+            }
+
+            if (attachedPayload.isBlank()) {
                 withContext(Dispatchers.Main) { toast("No proxy available to share yet") }
                 return@launch
             }
-            val ok = meshManager.sendMessage(_selectedMeshChannelId.value, text, proxyUri)
+            val ok = meshManager.sendMessage(_selectedMeshChannelId.value, text, attachedPayload)
+            if (!ok) {
+                withContext(Dispatchers.Main) { toast("Unable to send proxy share") }
+            }
+        }
+    }
+
+    fun sendMeshMessage(text: String, attachBestProxy: Boolean = false) {
+        if (attachBestProxy) {
+            sendMeshProxySelection(text, MeshProxyShareMode.BEST_SINGLE)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = meshManager.sendMessage(_selectedMeshChannelId.value, text, "")
             if (!ok) {
                 withContext(Dispatchers.Main) { toast("Enter a message first") }
             }
@@ -869,12 +1094,16 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun buildChannelInviteUri(channel: MeshChannelEntity): String {
-        val ep = meshState.value.primaryEndpoint.takeIf { !it.startsWith("127.") }
+        val st = meshState.value
+        val ep = st.dynamicPublicEndpoint.ifBlank { st.primaryEndpoint }.takeIf { !it.startsWith("127.") }
         return MeshCrypto.buildRoomInviteUri(channel.channelId, channel.name, channel.secretKeyB64, ep)
     }
 
-    fun buildMyPeerInviteUri(): String =
-        MeshCrypto.buildPeerInviteUri(meshState.value.primaryEndpoint, meshState.value.identityAlias)
+    fun buildMyPeerInviteUri(): String {
+        val st = meshState.value
+        val ep = st.dynamicPublicEndpoint.ifBlank { st.primaryEndpoint }
+        return MeshCrypto.buildPeerInviteUri(ep, st.identityAlias)
+    }
 
     fun importMeshProxyAndConnect(uri: String) {
         viewModelScope.launch {
@@ -898,6 +1127,194 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             db.proxyDao().upsert(entity)
             toast("Imported ${entity.remark} from Mesh")
             connectNode(entity.fingerprint)
+        }
+    }
+
+    fun importMeshProxyList(uris: List<String>, connectFirst: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val parsedList = uris.distinct().mapNotNull { UnifiedConfigParser.parse(it.trim()) }
+            if (parsedList.isEmpty()) {
+                withContext(Dispatchers.Main) { toast("No valid proxy configs found") }
+                return@launch
+            }
+            val entities = parsedList.map { parsed ->
+                ProxyNodeEntity(
+                    fingerprint = parsed.fingerprint,
+                    rawUri = parsed.rawUri,
+                    remark = parsed.remark,
+                    protocol = parsed.protocol.name,
+                    host = parsed.host,
+                    port = parsed.port,
+                    transport = parsed.transport,
+                    security = parsed.security,
+                    preferredCore = parsed.preferredCore.name,
+                    sourceLabel = "P2P Mesh"
+                )
+            }
+            entities.chunked(150).forEach { db.proxyDao().upsertAll(it) }
+            withContext(Dispatchers.Main) {
+                toast("Imported ${entities.size} proxy configs from Mesh")
+                if (connectFirst) {
+                    connectNode(entities.first().fingerprint)
+                }
+            }
+        }
+    }
+
+    fun handleScannedQr(raw: String, target: QrScanTarget = QrScanTarget.AUTO) {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            // 1. Explicit Custom Nostr Relay QR mode (or direct ws/wss/nrelay/nprofile)
+            if (target == QrScanTarget.NOSTR_RELAY) {
+                val nostr = MeshCrypto.parseNostrQrOrUri(trimmed)
+                if (nostr != null && nostr.relays.isNotEmpty()) {
+                    var added = 0
+                    for (r in nostr.relays) {
+                        if (meshManager.addCustomRelay(r).isSuccess) added++
+                    }
+                    meshManager.syncAllPeersOnce(deepLanScan = false)
+                    withContext(Dispatchers.Main) {
+                        toast(if (added > 0) "Added $added Nostr relay(s)" else "Relay updated")
+                    }
+                    return@launch
+                }
+                val res = meshManager.addCustomRelay(trimmed)
+                withContext(Dispatchers.Main) {
+                    res.onSuccess { toast("Added relay: $it") }
+                        .onFailure { toast(it.message ?: "Invalid Nostr relay QR") }
+                }
+                return@launch
+            }
+
+            // 2. Proxy configs (single URI, multi-line list, Base64 sub, Clash YAML, JSON)
+            val classified = SubscriptionContentParser.classifyAndParse(
+                rawBody = trimmed,
+                sourceHint = "QR",
+                explicitSingleImport = true
+            )
+            if (classified.proxies.isNotEmpty()) {
+                val entities = classified.proxies.take(600).map { p ->
+                    ProxyNodeEntity(
+                        fingerprint = p.fingerprint,
+                        rawUri = p.rawUri,
+                        remark = p.remark,
+                        protocol = p.protocol.name,
+                        host = p.host,
+                        port = p.port,
+                        transport = p.transport,
+                        security = p.security,
+                        preferredCore = p.preferredCore.name,
+                        sourceLabel = "Scanned QR"
+                    )
+                }
+                entities.chunked(150).forEach { db.proxyDao().upsertAll(it) }
+                withContext(Dispatchers.Main) {
+                    toast("Imported ${entities.size} proxy config(s) from QR")
+                }
+                return@launch
+            }
+
+            // 3. HTTP / HTTPS Subscription URL -> inspect content first before saving
+            val lower = trimmed.lowercase()
+            if (lower.startsWith("http://") || lower.startsWith("https://")) {
+                val inspection = runCatching {
+                    MultiSourceHarvester.inspectAndVerifyUrl(
+                        rawUrl = trimmed,
+                        suggestedTitle = "QR Subscription",
+                        suggestedType = "QR",
+                        context = getApplication(),
+                        utlsFingerprint = settings.value.utlsFingerprint
+                    )
+                }.getOrNull()
+
+                if (inspection != null && inspection.isValid && inspection.proxies.isNotEmpty()) {
+                    prefs.saveCustomInput(inspection.normalizedUrl)
+                    db.sourceDao().upsertAll(
+                        listOf(
+                            SubscriptionSourceEntity(
+                                url = inspection.normalizedUrl,
+                                title = inspection.title,
+                                sourceType = inspection.sourceType,
+                                enabled = true,
+                                lastUpdatedAt = System.currentTimeMillis()
+                            )
+                        )
+                    )
+                    val fetchedEntities = inspection.proxies.take(600).map { p ->
+                        ProxyNodeEntity(
+                            fingerprint = p.fingerprint,
+                            rawUri = p.rawUri,
+                            remark = p.remark,
+                            protocol = p.protocol.name,
+                            host = p.host,
+                            port = p.port,
+                            transport = p.transport,
+                            security = p.security,
+                            preferredCore = p.preferredCore.name,
+                            sourceLabel = "QR Sub URL"
+                        )
+                    }
+                    fetchedEntities.chunked(150).forEach { db.proxyDao().upsertAll(it) }
+                    withContext(Dispatchers.Main) {
+                        toast("Verified & imported ${fetchedEntities.size} proxies from QR URL")
+                    }
+                } else {
+                    val reason = inspection?.reason ?: "No valid proxy configs"
+                    withContext(Dispatchers.Main) {
+                        toast("Skipped QR URL — $reason")
+                    }
+                }
+                return@launch
+            }
+
+            // 4. Explicit Mesh invites, Freedom Bridge tokens, or Stealth Bluetooth tags
+            val isExplicitMeshToken = lower.startsWith("mray://") ||
+                lower.startsWith("st1:") ||
+                trimmed.startsWith("MR#", ignoreCase = true) ||
+                trimmed.startsWith("MR@", ignoreCase = true) ||
+                MeshCrypto.decodeStealthBluetoothBeacon(trimmed) != null
+            if (isExplicitMeshToken) {
+                val status = meshManager.importInviteOrPeer(trimmed)
+                withContext(Dispatchers.Main) { toast(status) }
+                return@launch
+            }
+
+            // 5. Nostr URIs / NIP-19 (ws://, wss://, nostr:, nrelay1, nprofile1, npub1, nevent1)
+            val nostr = MeshCrypto.parseNostrQrOrUri(trimmed)
+            if (nostr != null) {
+                if (nostr.relays.isNotEmpty()) {
+                    var added = 0
+                    for (r in nostr.relays) {
+                        if (meshManager.addCustomRelay(r).isSuccess) added++
+                    }
+                    meshManager.syncAllPeersOnce(deepLanScan = false)
+                    withContext(Dispatchers.Main) {
+                        toast("Added $added Nostr relay(s) from QR")
+                    }
+                } else if (nostr.pubkeyHex.isNotBlank()) {
+                    withContext(Dispatchers.Main) {
+                        copyToClipboard(nostr.pubkeyHex, "Nostr pubkey copied: ${nostr.pubkeyHex.take(12)}...")
+                    }
+                }
+                return@launch
+            }
+
+            // 6. Raw IP:Port / IPv6:Port or explicit MESH_PEER fallback
+            val isRawHostPort = Regex("""^(\d{1,3}\.){3}\d{1,3}:\d{1,5}$""").matches(trimmed) ||
+                Regex("""^\[[0-9a-fA-F:]+]:\d{1,5}$""").matches(trimmed) ||
+                target == QrScanTarget.MESH_PEER
+            if (isRawHostPort) {
+                val status = meshManager.importInviteOrPeer(trimmed)
+                withContext(Dispatchers.Main) { toast(status) }
+                return@launch
+            }
+
+            // 7. Fallback -> copy scanned QR content
+            withContext(Dispatchers.Main) {
+                copyToClipboard(trimmed, "Copied scanned QR content")
+            }
         }
     }
 

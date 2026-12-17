@@ -424,6 +424,7 @@ fun QrCodeDialog(
     title: String,
     content: String,
     onCopy: () -> Unit,
+    onShare: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val qrBitmap = remember(content) {
@@ -460,6 +461,13 @@ fun QrCodeDialog(
                                 .padding(12.dp)
                         )
                     }
+                } else {
+                    Text(
+                        text = "Payload too large for single QR — use Copy or Share below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MariaColors.AmberWarn,
+                        textAlign = TextAlign.Center
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -472,10 +480,23 @@ fun QrCodeDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onCopy) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(S.copy, color = MariaColors.LuminousCyan)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (onShare != null) {
+                    TextButton(
+                        onClick = onShare,
+                        modifier = Modifier.testTag("qr_dialog_share_button")
+                    ) {
+                        Text(S.share, color = MariaColors.EmeraldSignal)
+                    }
+                }
+                TextButton(
+                    onClick = onCopy,
+                    modifier = Modifier.testTag("qr_dialog_copy_button")
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(S.copy, color = MariaColors.LuminousCyan)
+                }
             }
         },
         dismissButton = {

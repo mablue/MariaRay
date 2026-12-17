@@ -124,9 +124,16 @@ class DualCoreRunner(private val context: Context) {
     private fun queryVersion(path: String, cmd: List<String>): String {
         return try {
             val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
-            val out = p.inputStream.bufferedReader().readText().trim()
-            p.waitFor(2, TimeUnit.SECONDS)
-            p.destroyForcibly()
+            val finished = p.waitFor(2, TimeUnit.SECONDS)
+            if (!finished) {
+                p.destroyForcibly()
+                return "Bundled"
+            }
+            val out = p.inputStream.bufferedReader().use { reader ->
+                val buf = CharArray(512)
+                val n = reader.read(buf)
+                if (n > 0) String(buf, 0, n).trim() else ""
+            }
             out.lineSequence().firstOrNull()?.take(48)?.ifBlank { "Bundled" } ?: "Bundled"
         } catch (_: Exception) {
             "Bundled"
@@ -238,6 +245,17 @@ class DualCoreRunner(private val context: Context) {
         measureSpeed: Boolean,
         desyncMode: DesyncMode = DesyncMode.OFF
     ): ProbeOutcome {
+        val first = verifyHttpAndSpeedSingle(proxy, utlsFingerprint, measureSpeed, desyncMode)
+        if (first.passed || desyncMode == DesyncMode.OFF) return first
+        return verifyHttpAndSpeedSingle(proxy, utlsFingerprint, measureSpeed, DesyncMode.OFF)
+    }
+
+    private fun verifyHttpAndSpeedSingle(
+        proxy: ParsedProxy,
+        utlsFingerprint: String,
+        measureSpeed: Boolean,
+        desyncMode: DesyncMode
+    ): ProbeOutcome {
         val chosenCore = selectCoreFor(proxy)
         if (chosenCore == null) {
             val directClient = buildDirectProxyClient(proxy, if (measureSpeed) 6L else 4L)
@@ -300,7 +318,7 @@ class DualCoreRunner(private val context: Context) {
         }
 
         return try {
-            if (!waitLocalPort(port, 1600, proc)) {
+            if (!waitLocalPort(port, 2400, proc)) {
                 return ProbeOutcome(false, -1, coreUsed = chosenCore)
             }
             val trace = verifyAntiDpiHttpWithClient(socksClient(port, 4))
@@ -541,6 +559,17 @@ class DualCoreRunner(private val context: Context) {
             }
         } catch (_: Exception) {}
 
+        // Strict Check 4: Google connectivitycheck HTTP 204
+        val t3 = System.currentTimeMillis()
+        try {
+            val req = Request.Builder().url("http://connectivitycheck.gstatic.com/generate_204").build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.code == 204 && (resp.body?.contentLength() ?: 0L) <= 0L) {
+                    return TraceOutcome((System.currentTimeMillis() - t3).toInt().coerceAtLeast(1))
+                }
+            }
+        } catch (_: Exception) {}
+
         return TraceOutcome(-1)
     }
 
@@ -590,10 +619,12 @@ class DualCoreRunner(private val context: Context) {
     }
 
     private fun socksClient(port: Int, timeoutSec: Long): OkHttpClient =
-        OkHttpClient.Builder()
-            .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port)))
+        com.mariaray.app.core.mesh.RelaySocketBuilders
+            .buildSocks5RemoteDnsClient(port, connectTimeoutSec = timeoutSec)
+            .newBuilder()
             .connectTimeout(timeoutSec, TimeUnit.SECONDS)
             .readTimeout(timeoutSec, TimeUnit.SECONDS)
+            .writeTimeout(timeoutSec, TimeUnit.SECONDS)
             .followRedirects(false)
             .build()
 

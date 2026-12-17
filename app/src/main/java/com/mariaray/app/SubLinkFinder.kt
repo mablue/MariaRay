@@ -19,13 +19,17 @@ data class SubLinkResult(
     val title: String,
     val source: String,
     val description: String,
-    val stars: Int = 0
+    val stars: Int = 0,
+    val verifiedCount: Int = 0,
+    val contentKind: String = "",
+    val defaultBranch: String = "main"
 )
 
 object SubLinkFinder {
     private val defaultClient = OkHttpClient.Builder()
         .connectTimeout(7, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
+        .followRedirects(true)
         .build()
 
     private val NOISE_HOSTS = setOf(
@@ -35,6 +39,12 @@ object SubLinkFinder {
         "medium.com", "stackoverflow.com", "quora.com",
         "facebook.com", "twitter.com", "x.com", "instagram.com",
         "duckduckgo.com"
+    )
+
+    private val PROXY_TOPIC_KEYWORDS = listOf(
+        "v2ray", "vless", "vmess", "trojan", "clash", "mihomo",
+        "sing-box", "singbox", "shadowsocks", "xray", "hysteria",
+        "hy2", "tuic", "wireguard", "proxy", "proxies", "vpn", "sub"
     )
 
     private val defaultGithubQueries = listOf(
@@ -69,24 +79,60 @@ object SubLinkFinder {
     suspend fun search(customQuery: String, httpClient: OkHttpClient? = null): List<SubLinkResult> = coroutineScope {
         val c = httpClient ?: defaultClient
         val qTrim = customQuery.trim()
-        val ghQueries = if (qTrim.isBlank()) defaultGithubQueries.take(4) else listOf(qTrim, "$qTrim clash")
-        val ddgQueries = if (qTrim.isBlank()) defaultDdgQueries.take(3)
-        else listOf("site:github.com $qTrim vless OR vmess OR clash", "$qTrim subscription raw")
+        val hasProxyKeyword = PROXY_TOPIC_KEYWORDS.any { qTrim.contains(it, ignoreCase = true) }
 
-        val ghDeferred = ghQueries.map { async(Dispatchers.IO) { searchGithub(it, c, sort = "stars", page = 1) } }
+        val ghQueries = when {
+            qTrim.isBlank() -> defaultGithubQueries.take(4)
+            hasProxyKeyword -> listOf(qTrim, "$qTrim subscription")
+            else -> listOf(
+                "$qTrim v2ray OR vless OR vmess OR trojan OR clash",
+                "$qTrim sing-box OR mihomo OR shadowsocks OR proxies"
+            )
+        }
+        val ddgQueries = when {
+            qTrim.isBlank() -> defaultDdgQueries.take(3)
+            hasProxyKeyword -> listOf(
+                "site:raw.githubusercontent.com $qTrim",
+                "site:github.com $qTrim"
+            )
+            else -> listOf(
+                "site:raw.githubusercontent.com $qTrim vless OR vmess OR clash",
+                "site:github.com $qTrim v2ray OR clash subscription"
+            )
+        }
+
+        val ghDeferred = ghQueries.mapIndexed { idx, q ->
+            async(Dispatchers.IO) {
+                searchGithub(q, c, sort = if (idx == 0) "stars" else "updated", page = 1, perPage = 12)
+            }
+        }
         val ddgDeferred = ddgQueries.map { async(Dispatchers.IO) { searchDDG(it, c) } }
 
-        val gh = ghDeferred.awaitAll().flatten()
-        val dd = ddgDeferred.awaitAll().flatten()
+        val rawCandidates = filterNoiseResults(
+            ghDeferred.awaitAll().flatten() + ddgDeferred.awaitAll().flatten()
+        ).distinctBy { it.url }
 
-        val merged = filterNoiseResults(gh + dd).distinctBy { it.url }
-        CrashAndLogStore.recordSearch("ALL", customQuery, "COMPLETE", merged.size, 0L, "gh=${gh.size}, ddg=${dd.size}")
-        merged
+        val verified = verifyCandidatesByContent(rawCandidates.take(18), c)
+            .distinctBy { it.url }
+            .sortedWith(
+                compareByDescending<SubLinkResult> { it.verifiedCount }
+                    .thenByDescending { it.stars }
+            )
+
+        CrashAndLogStore.recordSearch(
+            "ALL",
+            customQuery,
+            "COMPLETE",
+            verified.size,
+            0L,
+            "candidates=${rawCandidates.size}, verified=${verified.size}"
+        )
+        verified
     }
 
     /**
      * Randomized live discovery across GitHub + DDG before falling back to static curated lists.
-     * Picks shuffled topics, randomized sort modes ('updated' vs 'stars'), and randomized pages.
+     * Verifies candidate contents so only genuine subscriptions are returned.
      */
     suspend fun randomizedLiveDiscover(
         httpClient: OkHttpClient? = null,
@@ -101,7 +147,7 @@ object SubLinkFinder {
         val ghJobs = pickedGh.mapIndexed { idx, q ->
             val sort = sorts[(idx + Random.nextInt(2)) % sorts.size]
             val page = if (sort == "updated") Random.nextInt(1, 3) else 1
-            async(Dispatchers.IO) { searchGithub(q, c, sort = sort, page = page, perPage = 12) }
+            async(Dispatchers.IO) { searchGithub(q, c, sort = sort, page = page, perPage = 10) }
         }
         val ddgJobs = ddgPool.map { q ->
             async(Dispatchers.IO) { searchDDG(q, c) }
@@ -109,19 +155,161 @@ object SubLinkFinder {
 
         val allGh = ghJobs.awaitAll().flatten()
         val allDdg = ddgJobs.awaitAll().flatten()
-        val combined = filterNoiseResults(allGh + allDdg)
+        val candidates = filterNoiseResults(allGh + allDdg)
             .distinctBy { it.url }
             .shuffled()
+            .take(18)
+
+        val verified = verifyCandidatesByContent(candidates, c)
+            .distinctBy { it.url }
             .take(targetCount)
 
         CrashAndLogStore.recordSearch(
             "RANDOM_LIVE",
             pickedGh.joinToString("|").take(80),
             "OK",
-            combined.size,
-            System.currentTimeMillis() - t0
+            verified.size,
+            System.currentTimeMillis() - t0,
+            "candidates=${candidates.size}"
         )
-        combined
+        verified
+    }
+
+    private suspend fun verifyCandidatesByContent(
+        candidates: List<SubLinkResult>,
+        client: OkHttpClient
+    ): List<SubLinkResult> = coroutineScope {
+        val sem = kotlinx.coroutines.sync.Semaphore(5)
+        candidates.map { cand ->
+            async(Dispatchers.IO) {
+                sem.withPermitSafe {
+                    kotlinx.coroutines.withTimeoutOrNull(8_500L) {
+                        verifySingleCandidate(cand, client)
+                    }
+                }
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    private suspend fun <T> kotlinx.coroutines.sync.Semaphore.withPermitSafe(block: suspend () -> T): T {
+        acquire()
+        return try {
+            block()
+        } finally {
+            release()
+        }
+    }
+
+    private fun verifySingleCandidate(cand: SubLinkResult, client: OkHttpClient): SubLinkResult? {
+        val cleanUrl = SubFetcher.normalizeToFetchableUrl(cand.url)
+        if (SubFetcher.isGithubRepoUrl(cleanUrl)) {
+            val subUrls = SubFetcher.discoverGithubSubUrls(
+                repoUrl = cleanUrl,
+                client = client,
+                knownDefaultBranch = cand.defaultBranch
+            )
+            var bestUrl: String? = null
+            var bestCount = 0
+            var bestKind = ""
+            var bestReason = ""
+
+            for (rawUrl in subUrls.take(5)) {
+                val body = fetchRawText(rawUrl, client)
+                if (body.isBlank()) continue
+                val classified = SubscriptionContentParser.classifyAndParse(
+                    rawBody = body,
+                    sourceHint = "GITHUB",
+                    explicitSingleImport = false
+                )
+                if (classified.isGenuineSubscription && classified.proxies.size > bestCount) {
+                    bestCount = classified.proxies.size
+                    bestUrl = rawUrl
+                    bestKind = classified.kind.name
+                    bestReason = classified.reason
+                    if (bestCount >= 25) break
+                }
+            }
+
+            // Fallback: inspect README.md only for embedded raw.githubusercontent / gist links, then fetch & verify THOSE links
+            if (bestCount == 0) {
+                val m = Regex("""github\.com/([^/]+)/([^/?#]+)""").find(cleanUrl)
+                if (m != null) {
+                    val user = m.groupValues[1]
+                    val repo = m.groupValues[2].removeSuffix(".git")
+                    val branch = cand.defaultBranch.ifBlank { "main" }
+                    val readmeBody = fetchRawText("https://raw.githubusercontent.com/$user/$repo/$branch/README.md", client)
+                    if (readmeBody.isNotBlank()) {
+                        val embeddedUrls = Regex(
+                            """https://(?:raw\.githubusercontent\.com|gist\.githubusercontent\.com)/[^\s"'<>)\]`]+""",
+                            RegexOption.IGNORE_CASE
+                        ).findAll(readmeBody)
+                            .map { it.value.trimEnd('.', ',', ';', ')', ']') }
+                            .distinct()
+                            .take(3)
+                            .toList()
+                        for (emb in embeddedUrls) {
+                            val subBody = fetchRawText(emb, client)
+                            if (subBody.isBlank()) continue
+                            val classified = SubscriptionContentParser.classifyAndParse(
+                                rawBody = subBody,
+                                sourceHint = "GITHUB",
+                                explicitSingleImport = false
+                            )
+                            if (classified.isGenuineSubscription && classified.proxies.size > bestCount) {
+                                bestCount = classified.proxies.size
+                                bestUrl = emb
+                                bestKind = classified.kind.name
+                                bestReason = classified.reason
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (bestCount <= 0 || bestUrl == null) return null
+            val fileName = bestUrl.substringAfterLast('/').take(28)
+            val repoDesc = cand.description.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+            return cand.copy(
+                url = bestUrl,
+                title = "${cand.title} ($fileName)",
+                description = "Verified $bestReason$repoDesc",
+                verifiedCount = bestCount,
+                contentKind = bestKind
+            )
+        }
+
+        // Direct URL / Gist / DDG link check
+        val body = fetchRawText(cleanUrl, client)
+        if (body.isBlank()) return null
+        val classified = SubscriptionContentParser.classifyAndParse(
+            rawBody = body,
+            sourceHint = "WEB",
+            explicitSingleImport = false
+        )
+        if (!classified.isGenuineSubscription) return null
+
+        return cand.copy(
+            url = cleanUrl,
+            description = "Verified ${classified.reason}",
+            verifiedCount = classified.proxies.size,
+            contentKind = classified.kind.name
+        )
+    }
+
+    private fun fetchRawText(url: String, client: OkHttpClient): String {
+        return try {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) ""
+                else SubscriptionContentParser.readResponseBounded(resp, 768 * 1024)
+            }
+        } catch (_: Exception) {
+            ""
+        }
     }
 
     private fun filterNoiseResults(list: List<SubLinkResult>): List<SubLinkResult> {
@@ -130,6 +318,10 @@ object SubLinkFinder {
             if (host in NOISE_HOSTS) return@filter false
             // Skip telegram results from general DDG search unless handled via verified tunnel
             if (host == "t.me" || host.endsWith(".t.me")) return@filter false
+            // Filter obvious non-proxy DDG repo subpages (/issues, /pulls, /wiki, /releases)
+            if (host == "github.com" && !SubFetcher.isGithubRepoUrl(r.url) && !r.url.contains("/blob/")) {
+                return@filter false
+            }
             true
         }
     }
@@ -163,8 +355,16 @@ object SubLinkFinder {
                     val htmlUrl = o.optString("html_url", "")
                     val desc = o.optString("description", "")
                     val stars = o.optInt("stargazers_count", 0)
+                    val branch = o.optString("default_branch", "main").ifBlank { "main" }
                     if (htmlUrl.isBlank()) null
-                    else SubLinkResult(htmlUrl, fullName.ifBlank { htmlUrl }, "gh", desc, stars)
+                    else SubLinkResult(
+                        url = htmlUrl,
+                        title = fullName.ifBlank { htmlUrl },
+                        source = "gh",
+                        description = desc,
+                        stars = stars,
+                        defaultBranch = branch
+                    )
                 }
                 CrashAndLogStore.recordSearch("GitHub", query, "OK", out.size, elapsed)
                 out

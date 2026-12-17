@@ -2,7 +2,9 @@ package com.mariaray.app.core.engine
 
 import android.content.Context
 import com.mariaray.app.core.diagnostics.CrashAndLogStore
+import com.mariaray.app.core.harvest.HarvestedProxy
 import com.mariaray.app.core.harvest.MultiSourceHarvester
+import com.mariaray.app.core.parser.UnifiedConfigParser
 import com.mariaray.app.data.local.MariaDatabase
 import com.mariaray.app.data.local.ProxyNodeEntity
 import com.mariaray.app.data.local.UserSettings
@@ -12,6 +14,7 @@ import com.mariaray.app.data.model.PipelineProgress
 import com.mariaray.app.data.model.SanctionedService
 import com.mariaray.app.data.model.ServiceStatus
 import com.mariaray.app.data.model.StageStats
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -54,7 +57,7 @@ class FastFilterEngine(private val context: Context) {
             )
         )
         val enabledSources = db.sourceDao().getEnabled()
-        val harvested = MultiSourceHarvester.autoHarvest(
+        var harvested = MultiSourceHarvester.autoHarvest(
             customInput = settings.customInput,
             enabledSources = enabledSources,
             context = context,
@@ -70,6 +73,20 @@ class FastFilterEngine(private val context: Context) {
         }
 
         if (cancelled) throw CancellationException("Stopped by user")
+
+        if (harvested.isEmpty()) {
+            val cachedFallback = db.proxyDao().getCachedNodesForRerank(limit = 80)
+                .ifEmpty { db.proxyDao().observeAll().first().take(80) }
+                .mapNotNull { entity ->
+                    UnifiedConfigParser.parse(entity.rawUri)?.let { parsed ->
+                        HarvestedProxy(parsed, entity.sourceLabel.ifBlank { "Cached" })
+                    }
+                }
+            if (cachedFallback.isNotEmpty()) {
+                CrashAndLogStore.recordEvent("HARVEST_FALLBACK", "Live harvest empty; probing ${cachedFallback.size} cached nodes")
+                harvested = cachedFallback
+            }
+        }
 
         stats = stats.copy(harvested = harvested.size, uniqueValid = harvested.size)
         if (harvested.isEmpty()) {
@@ -268,6 +285,9 @@ class FastFilterEngine(private val context: Context) {
                                     res.copy(exitCountry = prevOutcome.exitCountry, exitIp = prevOutcome.exitIp)
                                 } else res
                                 speedPassed.add(Triple(parsed, mergedOutcome, srcLabel))
+                            } else {
+                                // Keep Stage 2-verified node even if the extra download-speed probe timed out
+                                speedPassed.add(Triple(parsed, prevOutcome, srcLabel))
                             }
                             val n = speedDone.incrementAndGet()
                             onProgress(
@@ -287,7 +307,8 @@ class FastFilterEngine(private val context: Context) {
 
         if (cancelled) throw CancellationException("Stopped by user")
 
-        val ranked = speedPassed.sortedWith(
+        val rankedSource = if (speedPassed.isNotEmpty()) speedPassed.toList() else sortedHttp
+        val ranked = rankedSource.sortedWith(
             compareByDescending<Triple<ParsedProxy, ProbeOutcome, String>> { it.second.speedKbps }
                 .thenBy { it.second.pingMs }
         )

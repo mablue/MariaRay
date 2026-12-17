@@ -62,6 +62,12 @@ sealed class ParsedMeshInvite {
     ) : ParsedMeshInvite()
 }
 
+data class ParsedNostrQr(
+    val relays: List<String> = emptyList(),
+    val pubkeyHex: String = "",
+    val hrp: String = ""
+)
+
 object MeshCrypto {
     private val rng = SecureRandom()
     const val DEFAULT_COMMUNITY_SEED = "mariaray-open-survival-community-seed-2026"
@@ -768,7 +774,11 @@ object MeshCrypto {
     }
 
     fun normalizeRelayUrl(raw: String): String? {
-        val trimmed = raw.trim().replace(" ", "")
+        val trimmed = raw.trim()
+            .removePrefix("nostr:")
+            .removePrefix("NOSTR:")
+            .trim()
+            .replace(" ", "")
         if (trimmed.isBlank()) return null
         val lower = trimmed.lowercase()
         val withScheme = when {
@@ -778,10 +788,12 @@ object MeshCrypto {
             lower.startsWith("http://") -> "ws://" + trimmed.substring(7)
             else -> {
                 val hostPart = trimmed.substringBefore("/").substringBefore(":")
+                val colonCount = trimmed.substringBefore("/").count { it == ':' }
                 val looksLikeLocalOrIp = Regex("""^\d{1,3}(\.\d{1,3}){3}$""").matches(hostPart) ||
                     hostPart.equals("localhost", ignoreCase = true) ||
                     hostPart.endsWith(".local", ignoreCase = true) ||
-                    trimmed.startsWith("[")
+                    trimmed.startsWith("[") ||
+                    colonCount >= 2
                 if (looksLikeLocalOrIp) {
                     val ep = normalizeEndpoint(trimmed) ?: return null
                     "ws://$ep"
@@ -790,22 +802,158 @@ object MeshCrypto {
                 }
             }
         }
-        val authority = withScheme.substringAfter("://").substringBefore("/")
-        val path = withScheme.substringAfter("://").substringAfter("/", "").let {
+        val scheme = withScheme.substringBefore("://")
+        val rest = withScheme.substringAfter("://")
+        val authority = rest.substringBefore("/")
+        val path = rest.substringAfter("/", "").let {
             if (it.isBlank()) "" else "/$it"
         }
         if (authority.isBlank()) return null
-        if (authority.contains(":")) {
-            val portStr = authority.substringAfterLast(":")
-            val port = portStr.toIntOrNull()
-            if (port == null || port !in 1..65535) return null
+
+        val hostCheck: String
+        val normalizedAuthority: String
+        if (authority.startsWith("[")) {
+            val closeIdx = authority.indexOf(']')
+            if (closeIdx <= 1) return null
+            hostCheck = authority.substring(1, closeIdx)
+            val afterBracket = authority.substring(closeIdx + 1)
+            if (afterBracket.isNotBlank()) {
+                if (!afterBracket.startsWith(":")) return null
+                val port = afterBracket.substring(1).toIntOrNull()
+                if (port == null || port !in 1..65535) return null
+            }
+            normalizedAuthority = authority
+        } else {
+            val colonCount = authority.count { it == ':' }
+            if (colonCount >= 2) {
+                hostCheck = authority
+                normalizedAuthority = "[$authority]"
+            } else if (colonCount == 1) {
+                hostCheck = authority.substringBefore(":")
+                val port = authority.substringAfter(":").toIntOrNull()
+                if (port == null || port !in 1..65535) return null
+                normalizedAuthority = authority
+            } else {
+                hostCheck = authority
+                normalizedAuthority = authority
+            }
         }
-        val hostCheck = authority.substringBeforeLast(":").trim('[', ']')
-        if (hostCheck.isBlank() || (!hostCheck.contains('.') && !hostCheck.equals("localhost", true))) {
+
+        val isIpv6 = hostCheck.contains(':') && hostCheck.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it == ':' }
+        if (hostCheck.isBlank() || (!isIpv6 && !hostCheck.contains('.') && !hostCheck.equals("localhost", true))) {
             return null
         }
-        val scheme = withScheme.substringBefore("://")
-        return "$scheme://$authority$path"
+        return "$scheme://$normalizedAuthority$path"
+    }
+
+    /**
+     * Parses Nostr QR / URI strings:
+     * - ws://... or wss://... (or nostr:ws://..., nostr:wss://...)
+     * - NIP-19 Bech32: nrelay1..., nprofile1..., npub1..., nevent1...
+     */
+    fun parseNostrQrOrUri(rawInput: String): ParsedNostrQr? {
+        val cleaned = rawInput.trim().removePrefix("nostr:").removePrefix("NOSTR:").trim()
+        if (cleaned.isBlank()) return null
+
+        val lower = cleaned.lowercase()
+        if (lower.startsWith("ws://") || lower.startsWith("wss://")) {
+            val url = normalizeRelayUrl(cleaned) ?: return null
+            return ParsedNostrQr(relays = listOf(url), hrp = "ws")
+        }
+
+        val bech = decodeBech32(cleaned)
+        if (bech != null) {
+            val (hrp, dataBytes) = bech
+            return when (hrp) {
+                "npub" -> {
+                    val pub = if (dataBytes.size == 32) Secp256k1Schnorr.toHex(dataBytes) else ""
+                    ParsedNostrQr(pubkeyHex = pub, hrp = hrp)
+                }
+                "nrelay" -> {
+                    val relays = parseNip19Tlvs(dataBytes)
+                        .filter { it.first == 0 }
+                        .mapNotNull { normalizeRelayUrl(String(it.second, Charsets.UTF_8)) }
+                        .distinct()
+                    if (relays.isEmpty()) null else ParsedNostrQr(relays = relays, hrp = hrp)
+                }
+                "nprofile", "nevent" -> {
+                    val tlvs = parseNip19Tlvs(dataBytes)
+                    val pub = tlvs.firstOrNull { it.first == 0 && it.second.size == 32 }
+                        ?.let { Secp256k1Schnorr.toHex(it.second) }
+                        .orEmpty()
+                    val relays = tlvs.filter { it.first == 1 }
+                        .mapNotNull { normalizeRelayUrl(String(it.second, Charsets.UTF_8)) }
+                        .distinct()
+                    if (pub.isBlank() && relays.isEmpty()) null
+                    else ParsedNostrQr(relays = relays, pubkeyHex = pub, hrp = hrp)
+                }
+                else -> null
+            }
+        }
+
+        return null
+    }
+
+    private fun parseNip19Tlvs(data: ByteArray): List<Pair<Int, ByteArray>> {
+        val out = mutableListOf<Pair<Int, ByteArray>>()
+        var idx = 0
+        while (idx + 2 <= data.size) {
+            val type = data[idx].toInt() and 0xFF
+            val len = data[idx + 1].toInt() and 0xFF
+            idx += 2
+            if (idx + len > data.size) break
+            out.add(type to data.copyOfRange(idx, idx + len))
+            idx += len
+        }
+        return out
+    }
+
+    private const val BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+
+    private fun decodeBech32(input: String): Pair<String, ByteArray>? {
+        val clean = input.trim().lowercase()
+        val sep = clean.lastIndexOf('1')
+        if (sep < 1 || sep + 7 > clean.length) return null
+        val hrp = clean.substring(0, sep)
+        val dataPart = clean.substring(sep + 1)
+        val values = IntArray(dataPart.length)
+        for (i in dataPart.indices) {
+            val idx = BECH32_CHARSET.indexOf(dataPart[i])
+            if (idx < 0) return null
+            values[i] = idx
+        }
+        // Verify Bech32 polymod checksum
+        val hrpExpanded = IntArray(hrp.length * 2 + 1)
+        for (i in hrp.indices) {
+            hrpExpanded[i] = hrp[i].code shr 5
+            hrpExpanded[i + hrp.length + 1] = hrp[i].code and 31
+        }
+        var chk = 1
+        for (v in hrpExpanded + values) {
+            val b = chk shr 25
+            chk = ((chk and 0x1FFFFFF) shl 5) xor v
+            val gens = intArrayOf(0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)
+            for (k in 0..4) {
+                if (((b shr k) and 1) != 0) chk = chk xor gens[k]
+            }
+        }
+        if (chk != 1) return null
+
+        // Convert 5-bit payload (minus 6 checksum chars) to 8-bit bytes
+        val payload5 = values.copyOfRange(0, values.size - 6)
+        val out = ArrayList<Byte>()
+        var acc = 0
+        var bits = 0
+        for (v in payload5) {
+            acc = (acc shl 5) or v
+            bits += 5
+            while (bits >= 8) {
+                bits -= 8
+                out.add(((acc shr bits) and 0xFF).toByte())
+            }
+        }
+        if (bits >= 5 || ((acc shl (8 - bits)) and 0xFF) != 0) return null
+        return hrp to out.toByteArray()
     }
 
     private fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {

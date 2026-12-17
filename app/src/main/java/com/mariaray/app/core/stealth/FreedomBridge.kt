@@ -70,18 +70,18 @@ class FreedomBridgeServer(
         val ss = runCatching {
             ServerSocket().apply {
                 reuseAddress = true
-                bind(InetSocketAddress("0.0.0.0", preferredPort))
+                bind(InetSocketAddress(preferredPort))
             }
         }.getOrElse {
             ServerSocket().apply {
                 reuseAddress = true
-                bind(InetSocketAddress("0.0.0.0", 0))
+                bind(InetSocketAddress(0))
             }
         }
         serverSocket = ss
         boundPort = ss.localPort
         running.set(true)
-        CrashAndLogStore.recordEvent("BRIDGE_SRV", "Freedom Bridge active on 0.0.0.0:$boundPort")
+        CrashAndLogStore.recordEvent("BRIDGE_SRV", "Freedom Bridge active dual-stack [::]:$boundPort")
 
         safeExecute {
             while (running.get() && !ss.isClosed) {
@@ -123,7 +123,7 @@ class FreedomBridgeServer(
             val up = if (socksPort != null && socksPort > 0) {
                 Socket(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort))).apply {
                     tcpNoDelay = true
-                    connect(InetSocketAddress(dstHost, dstPort), 7000)
+                    connect(InetSocketAddress.createUnresolved(dstHost, dstPort), 7000)
                 }
             } else {
                 Socket().apply {

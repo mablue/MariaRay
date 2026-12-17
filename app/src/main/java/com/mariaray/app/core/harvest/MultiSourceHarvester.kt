@@ -25,6 +25,16 @@ data class HarvestedProxy(
     val sourceLabel: String
 )
 
+data class VerifiedUrlInspection(
+    val isValid: Boolean,
+    val normalizedUrl: String,
+    val title: String,
+    val sourceType: String,
+    val kindLabel: String,
+    val proxies: List<ParsedProxy>,
+    val reason: String
+)
+
 object MultiSourceHarvester {
 
     val DEFAULT_CURATED_SOURCES: List<SubscriptionSourceEntity> = listOf(
@@ -265,7 +275,9 @@ object MultiSourceHarvester {
                                 url = tgUrl,
                                 title = "Telegram @$tgQuery (${classified.proxies.size} configs)",
                                 source = "tg",
-                                description = "Tunneled via ${tunnel.description} • ${classified.reason}"
+                                description = "Tunneled via ${tunnel.description} • ${classified.reason}",
+                                verifiedCount = classified.proxies.size,
+                                contentKind = classified.kind.name
                             )
                         )
                     } else {
@@ -292,6 +304,193 @@ object MultiSourceHarvester {
             "AdvancedSearch", query, "OK", merged.size, System.currentTimeMillis() - t0
         )
         merged
+    }
+
+    suspend fun inspectAndVerifyUrl(
+        rawUrl: String,
+        suggestedTitle: String = "",
+        suggestedType: String = "CUSTOM",
+        context: Context? = null,
+        utlsFingerprint: String = "chrome"
+    ): VerifiedUrlInspection = coroutineScope {
+        val trimmed = rawUrl.trim()
+        val normalized = SubFetcher.normalizeToFetchableUrl(trimmed)
+        if (!normalized.startsWith("http://", ignoreCase = true) &&
+            !normalized.startsWith("https://", ignoreCase = true)
+        ) {
+            return@coroutineScope VerifiedUrlInspection(
+                isValid = false,
+                normalizedUrl = normalized,
+                title = suggestedTitle.ifBlank { trimmed.take(40) },
+                sourceType = suggestedType,
+                kindLabel = "INVALID",
+                proxies = emptyList(),
+                reason = "Not an HTTP(S) URL"
+            )
+        }
+
+        val resolvedTitle = suggestedTitle.ifBlank {
+            normalized.substringAfter("://").take(42)
+        }
+
+        if (isTelegramUrl(normalized)) {
+            val tunnel = withTimeoutOrNull(10_000) {
+                HarvestTunnelHelper.acquireVerifiedTelegramTunnel(context, utlsFingerprint)
+            } ?: return@coroutineScope VerifiedUrlInspection(
+                isValid = false,
+                normalizedUrl = normalized,
+                title = resolvedTitle,
+                sourceType = "TELEGRAM",
+                kindLabel = "NO_TUNNEL",
+                proxies = emptyList(),
+                reason = "Telegram requires active VPN or working cached proxy"
+            )
+            return@coroutineScope try {
+                val (html, code) = fetchText(normalized, tunnel.okHttpClient, suppress404 = false)
+                if (html.isBlank()) {
+                    VerifiedUrlInspection(
+                        isValid = false,
+                        normalizedUrl = normalized,
+                        title = resolvedTitle,
+                        sourceType = "TELEGRAM",
+                        kindLabel = "HTTP_$code",
+                        proxies = emptyList(),
+                        reason = if (code > 0) "HTTP $code" else "Unreachable via Telegram tunnel"
+                    )
+                } else {
+                    val classified = SubscriptionContentParser.classifyAndParse(
+                        rawBody = html,
+                        sourceHint = "TELEGRAM",
+                        explicitSingleImport = false
+                    )
+                    if (classified.isGenuineSubscription && classified.proxies.isNotEmpty()) {
+                        VerifiedUrlInspection(
+                            isValid = true,
+                            normalizedUrl = normalized,
+                            title = resolvedTitle,
+                            sourceType = "TELEGRAM",
+                            kindLabel = classified.kind.name,
+                            proxies = classified.proxies,
+                            reason = classified.reason
+                        )
+                    } else {
+                        VerifiedUrlInspection(
+                            isValid = false,
+                            normalizedUrl = normalized,
+                            title = resolvedTitle,
+                            sourceType = "TELEGRAM",
+                            kindLabel = classified.kind.name,
+                            proxies = emptyList(),
+                            reason = classified.reason
+                        )
+                    }
+                }
+            } finally {
+                tunnel.close()
+            }
+        }
+
+        if (SubFetcher.isGithubRepoUrl(normalized)) {
+            val files = withTimeoutOrNull(10_000) {
+                SubFetcher.discoverGithubSubUrls(normalized, directClient).take(6)
+            }.orEmpty()
+            val byFp = ConcurrentHashMap<String, ParsedProxy>()
+            val matchedUrls = mutableListOf<String>()
+            var bestKind = "GITHUB"
+            val sem = Semaphore(4)
+            val perFile = files.map { rawFileUrl ->
+                async(Dispatchers.IO) {
+                    sem.withPermit {
+                        withTimeoutOrNull(8_000) {
+                            val (body, _) = fetchText(rawFileUrl, directClient, suppress404 = true)
+                            if (body.isBlank()) null
+                            else {
+                                val classified = SubscriptionContentParser.classifyAndParse(
+                                    rawBody = body,
+                                    sourceHint = "GITHUB",
+                                    explicitSingleImport = false
+                                )
+                                if (classified.isGenuineSubscription && classified.proxies.isNotEmpty()) {
+                                    rawFileUrl to classified
+                                } else null
+                            }
+                        }
+                    }
+                }
+            }.awaitAll().filterNotNull()
+
+            for ((fileUrl, classified) in perFile) {
+                matchedUrls += fileUrl
+                bestKind = classified.kind.name
+                for (p in classified.proxies) {
+                    byFp.putIfAbsent(p.fingerprint, p)
+                }
+            }
+
+            return@coroutineScope if (byFp.isNotEmpty()) {
+                val targetUrl = if (matchedUrls.size == 1) matchedUrls.first() else normalized
+                VerifiedUrlInspection(
+                    isValid = true,
+                    normalizedUrl = targetUrl,
+                    title = resolvedTitle,
+                    sourceType = suggestedType.ifBlank { "GITHUB" },
+                    kindLabel = bestKind,
+                    proxies = byFp.values.toList(),
+                    reason = "${byFp.size} verified configs across ${matchedUrls.size} file(s)"
+                )
+            } else {
+                VerifiedUrlInspection(
+                    isValid = false,
+                    normalizedUrl = normalized,
+                    title = resolvedTitle,
+                    sourceType = suggestedType.ifBlank { "GITHUB" },
+                    kindLabel = "NON_SUBSCRIPTION_NOISE",
+                    proxies = emptyList(),
+                    reason = "No valid proxy subscription files found in repo"
+                )
+            }
+        }
+
+        val (body, code) = withTimeoutOrNull(11_000) {
+            fetchText(normalized, directClient, suppress404 = false)
+        } ?: ("" to 0)
+        if (body.isBlank()) {
+            return@coroutineScope VerifiedUrlInspection(
+                isValid = false,
+                normalizedUrl = normalized,
+                title = resolvedTitle,
+                sourceType = suggestedType,
+                kindLabel = "HTTP_$code",
+                proxies = emptyList(),
+                reason = if (code > 0) "HTTP $code" else "Failed to download URL"
+            )
+        }
+        val classified = SubscriptionContentParser.classifyAndParse(
+            rawBody = body,
+            sourceHint = suggestedType.ifBlank { "WEB" },
+            explicitSingleImport = false
+        )
+        return@coroutineScope if (classified.isGenuineSubscription && classified.proxies.isNotEmpty()) {
+            VerifiedUrlInspection(
+                isValid = true,
+                normalizedUrl = normalized,
+                title = resolvedTitle,
+                sourceType = suggestedType,
+                kindLabel = classified.kind.name,
+                proxies = classified.proxies,
+                reason = classified.reason
+            )
+        } else {
+            VerifiedUrlInspection(
+                isValid = false,
+                normalizedUrl = normalized,
+                title = resolvedTitle,
+                sourceType = suggestedType,
+                kindLabel = classified.kind.name,
+                proxies = emptyList(),
+                reason = classified.reason
+            )
+        }
     }
 
     private suspend fun harvestTelegramSafely(
@@ -334,8 +533,9 @@ object MultiSourceHarvester {
         httpClient: OkHttpClient,
         collect: (String, String, String, Boolean) -> Int
     ) = coroutineScope {
-        if (SubFetcher.isGithubRepoUrl(url)) {
-            val files = SubFetcher.discoverGithubSubUrls(url, httpClient).take(8)
+        val cleanUrl = SubFetcher.normalizeToFetchableUrl(url)
+        if (SubFetcher.isGithubRepoUrl(cleanUrl)) {
+            val files = SubFetcher.discoverGithubSubUrls(cleanUrl, httpClient).take(8)
             val sem = Semaphore(4)
             files.map { rawUrl ->
                 async(Dispatchers.IO) {
@@ -346,14 +546,12 @@ object MultiSourceHarvester {
                 }
             }.awaitAll()
         } else {
-            val isExplicitDirect = sourceHint.equals("CURATED", ignoreCase = true) ||
-                url.contains("raw.githubusercontent.com") ||
-                url.contains("gist.githubusercontent.com")
-            val (body, code) = fetchText(url, httpClient, suppress404 = url.contains("raw.githubusercontent.com"))
+            val isExplicitDirect = sourceHint.equals("CURATED", ignoreCase = true)
+            val (body, code) = fetchText(cleanUrl, httpClient, suppress404 = cleanUrl.contains("raw.githubusercontent.com"))
             if (body.isNotBlank()) {
                 collect(body, label, sourceHint, isExplicitDirect)
-            } else if (code == 404 && url.contains("raw.githubusercontent.com")) {
-                val m = Regex("""raw\.githubusercontent\.com/([^/]+)/([^/]+)/""").find(url)
+            } else if (code == 404 && cleanUrl.contains("raw.githubusercontent.com")) {
+                val m = Regex("""raw\.githubusercontent\.com/([^/]+)/([^/]+)/""").find(cleanUrl)
                 if (m != null) {
                     val repoUrl = "https://github.com/${m.groupValues[1]}/${m.groupValues[2]}"
                     val discovered = SubFetcher.discoverGithubSubUrls(repoUrl, httpClient).take(8)

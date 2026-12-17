@@ -238,6 +238,7 @@ class MeshDynamicDiscovery(context: Context) {
         runCatching { targets.add(InetAddress.getByName(MULTICAST_GROUP_V4)) }
         runCatching { targets.add(InetAddress.getByName("255.255.255.255")) }
         targets.addAll(collectSubnetBroadcastAddresses())
+        runCatching { targets.add(InetAddress.getByName(MULTICAST_GROUP_V6)) }
 
         runCatching {
             DatagramSocket().use { sock ->
@@ -254,8 +255,35 @@ class MeshDynamicDiscovery(context: Context) {
         sentCount
     }
 
+    /**
+     * Reads hotspot / LAN neighbors from kernel ARP cache when readable (e.g. Android <= 9 hotspot hosts).
+     * Safely returns empty list if /proc/net/arp is restricted on newer Android SELinux policies.
+     */
+    fun readHotspotNeighborIps(): List<String> {
+        val out = LinkedHashSet<String>()
+        runCatching {
+            val file = java.io.File("/proc/net/arp")
+            if (!file.canRead()) return@runCatching
+            file.useLines { lines ->
+                lines.drop(1).forEach { line ->
+                    val cols = line.trim().split(Regex("\\s+"))
+                    if (cols.size >= 6) {
+                        val ip = cols[0].trim()
+                        val flags = cols[2].trim()
+                        val mac = cols[3].trim()
+                        if (flags != "0x0" && mac != "00:00:00:00:00:00" && MeshCrypto.isPrivateLanIpv4(ip)) {
+                            out.add(ip)
+                        }
+                    }
+                }
+            }
+        }
+        return out.toList()
+    }
+
     private fun joinMulticastOnAllInterfaces(socket: MulticastSocket, group: InetAddress) {
         var joinedAny = false
+        val group6 = runCatching { InetAddress.getByName(MULTICAST_GROUP_V6) }.getOrNull()
         runCatching {
             val ifaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
             while (ifaces.hasMoreElements()) {
@@ -263,11 +291,20 @@ class MeshDynamicDiscovery(context: Context) {
                 if (!iface.isUp || iface.isLoopback || !iface.supportsMulticast()) continue
                 val name = iface.name.lowercase()
                 if (name.startsWith("tun") || name.startsWith("ppp") || name.startsWith("dummy")) continue
-                val hasIpv4 = iface.inetAddresses.toList().any { it is Inet4Address && !it.isLoopbackAddress }
-                if (!hasIpv4) continue
-                runCatching {
-                    socket.joinGroup(InetSocketAddress(group, UDP_DISCOVERY_PORT), iface)
-                    joinedAny = true
+                val ifaceAddrs = iface.inetAddresses.toList()
+                val hasIpv4 = ifaceAddrs.any { it is Inet4Address && !it.isLoopbackAddress }
+                val hasIpv6 = ifaceAddrs.any { it is Inet6Address && !it.isLoopbackAddress }
+                if (hasIpv4) {
+                    runCatching {
+                        socket.joinGroup(InetSocketAddress(group, UDP_DISCOVERY_PORT), iface)
+                        joinedAny = true
+                    }
+                }
+                if (hasIpv6 && group6 != null) {
+                    runCatching {
+                        socket.joinGroup(InetSocketAddress(group6, UDP_DISCOVERY_PORT), iface)
+                        joinedAny = true
+                    }
                 }
             }
         }
@@ -630,6 +667,7 @@ class MeshDynamicDiscovery(context: Context) {
 
     companion object {
         const val MULTICAST_GROUP_V4 = "239.255.48.48"
+        const val MULTICAST_GROUP_V6 = "ff02::1"
         const val UDP_DISCOVERY_PORT = 4849
         private const val STUN_MAGIC_COOKIE = 0x2112A442
 
