@@ -4,6 +4,7 @@ import android.content.Context
 import com.mariaray.app.core.diagnostics.CrashAndLogStore
 import com.mariaray.app.core.harvest.HarvestedProxy
 import com.mariaray.app.core.harvest.MultiSourceHarvester
+import com.mariaray.app.core.harvest.SourceRankStore
 import com.mariaray.app.core.parser.UnifiedConfigParser
 import com.mariaray.app.data.local.MariaDatabase
 import com.mariaray.app.data.local.ProxyNodeEntity
@@ -33,12 +34,481 @@ class FastFilterEngine(private val context: Context) {
 
     @Volatile private var cancelled = false
 
+    companion object {
+        @Volatile private var lastPrewarmAtMs: Long = 0L
+        private const val PREWARM_COOLDOWN_MS = 45_000L
+    }
+
     fun stop() {
         cancelled = true
         runner.stopAll()
     }
 
     fun capabilities(): CoreCapabilities = runner.capabilities()
+
+    /**
+     * Ultra-lightweight readiness check (zero subscription downloads, zero HTTP bulk traffic).
+     * Gently refreshes TCP reachability of the top few cached nodes so one-tap Connect & the
+     * Quick Settings tile respond rapidly without suspicious background activity.
+     */
+    suspend fun prewarmLight(maxNodes: Int = 4): Int = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (now - lastPrewarmAtMs < PREWARM_COOLDOWN_MS) return@withContext 0
+        lastPrewarmAtMs = now
+        SourceRankStore.ensureLoaded(context)
+
+        val topCached = db.proxyDao().getCachedNodesForRerank(limit = (maxNodes * 3).coerceAtLeast(8))
+            .sortedWith(
+                compareByDescending<ProxyNodeEntity> { it.isFavorite }
+                    .thenByDescending { it.isVerified }
+                    .thenByDescending { it.unlockedServices().size }
+                    .thenBy { if (it.pingMs > 0) it.pingMs else Int.MAX_VALUE }
+            )
+            .take(maxNodes.coerceIn(1, 6))
+        if (topCached.isEmpty()) return@withContext 0
+
+        val sem = Semaphore(3)
+        val updated = ConcurrentLinkedQueue<ProxyNodeEntity>()
+        coroutineScope {
+            topCached.forEach { entity ->
+                launch {
+                    sem.withPermit {
+                        val parsed = UnifiedConfigParser.parse(entity.rawUri) ?: return@withPermit
+                        val ping = runner.tcpAndTlsPreFlight(parsed, timeoutMs = 700)
+                        if (ping > 0) {
+                            updated.add(entity.copy(pingMs = ping, lastTestedAt = now))
+                        }
+                    }
+                }
+            }
+        }
+        val list = updated.toList()
+        if (list.isNotEmpty()) upsertChunked(list)
+        list.size
+    }
+
+    /**
+     * Smart Tiered Fast-Connect Pipeline:
+     * 1) Instant Cache Lane: probes top previously-verified cached proxies in parallel first.
+     * 2) Ranked Feed Focus: probes historically top-ranked feeds (plus 1 exploratory feed),
+     *    sampling small random batches and focusing immediately on the first working feed.
+     * 3) Smart Live Discovery: only runs randomized multi-query discovery when Tiers 1 & 2 miss.
+     */
+    suspend fun runSmartFastConnectPipeline(
+        settings: UserSettings,
+        onProgress: suspend (PipelineProgress) -> Unit
+    ): List<ProxyNodeEntity> = withContext(Dispatchers.IO) {
+        cancelled = false
+        SourceRankStore.ensureLoaded(context)
+        val caps = runner.capabilities()
+        val probeDesync = if (settings.antiDpiDesyncEnabled) {
+            settings.pinnedDesyncMode ?: com.mariaray.app.data.model.DesyncMode.TLS_SNI_SPLIT
+        } else {
+            com.mariaray.app.data.model.DesyncMode.OFF
+        }
+        val now = System.currentTimeMillis()
+        var stats = StageStats()
+
+        // --- TIER 1: Fast Cached Express Lane ---
+        val cachedEntities = db.proxyDao().getCachedNodesForRerank(limit = 32)
+            .sortedWith(
+                compareByDescending<ProxyNodeEntity> { it.isFavorite }
+                    .thenByDescending { it.isVerified }
+                    .thenByDescending { node ->
+                        if (settings.requiredServices.isEmpty()) 0
+                        else {
+                            val unlocked = node.unlockedServices().map { it.id }.toSet()
+                            settings.requiredServices.count { it in unlocked }
+                        }
+                    }
+                    .thenByDescending { it.unlockedServices().size }
+                    .thenByDescending { it.speedKbps }
+                    .thenBy { if (it.pingMs > 0) it.pingMs else Int.MAX_VALUE }
+            )
+            .take(10)
+
+        if (cachedEntities.isNotEmpty()) {
+            val cachedItems = cachedEntities.mapNotNull { entity ->
+                UnifiedConfigParser.parse(entity.rawUri)?.let { parsed ->
+                    HarvestedProxy(parsed, entity.sourceLabel.ifBlank { "Cached" })
+                }
+            }
+            if (cachedItems.isNotEmpty()) {
+                onProgress(
+                    PipelineProgress(
+                        stage = ConnectionStage.STAGE_TCP,
+                        current = 0,
+                        total = cachedItems.size,
+                        message = "Fast-checking ${cachedItems.size} top cached proxies...",
+                        stageStats = stats
+                    )
+                )
+                val cacheWinners = probeSampleQuickly(
+                    candidates = cachedItems,
+                    settings = settings,
+                    caps = caps,
+                    probeDesync = probeDesync,
+                    tcpTimeoutMs = 1000,
+                    maxTcpAlive = 6,
+                    targetVerified = 2
+                )
+                if (cancelled) throw CancellationException("Stopped by user")
+                if (cacheWinners.isNotEmpty()) {
+                    stats = stats.copy(
+                        harvested = cachedItems.size,
+                        tcpPassed = cacheWinners.size,
+                        httpPassed = cacheWinners.size
+                    )
+                    onProgress(
+                        PipelineProgress(
+                            stage = ConnectionStage.STAGE_SERVICES,
+                            current = 0,
+                            total = cacheWinners.size.coerceAtMost(2),
+                            message = "Checking services on fastest cached node...",
+                            stageStats = stats
+                        )
+                    )
+                    val finalized = finalizeFastWinners(
+                        winners = cacheWinners.take(2),
+                        settings = settings,
+                        now = now
+                    )
+                    finalized.forEach { node ->
+                        SourceRankStore.recordOutcomeByLabel(
+                            context = context,
+                            label = node.sourceLabel,
+                            verifiedCount = 1,
+                            avgLatencyMs = node.pingMs,
+                            sanctionedPassed = node.unlockedServices().size
+                        )
+                    }
+                    upsertChunked(finalized)
+                    CrashAndLogStore.recordEvent("FAST_CONNECT", "Tier 1 cache hit: ${finalized.first().remark} (${finalized.first().pingMs}ms)")
+                    return@withContext finalized
+                }
+            }
+        }
+
+        if (cancelled) throw CancellationException("Stopped by user")
+
+        // --- TIER 2: Ranked Sources with Early Focus on First Working Feed ---
+        val enabledSources = db.sourceDao().getEnabled()
+        if (enabledSources.isNotEmpty()) {
+            val probePlan = SourceRankStore.buildSmartProbeOrder(context, enabledSources, maxSources = 6)
+            val waves = probePlan.chunked(2)
+            for ((waveIdx, wave) in waves.withIndex()) {
+                if (cancelled) throw CancellationException("Stopped by user")
+                onProgress(
+                    PipelineProgress(
+                        stage = ConnectionStage.HARVESTING,
+                        current = waveIdx + 1,
+                        total = waves.size,
+                        message = "Probing top-ranked feeds (${wave.joinToString(" • ") { it.title.take(18) }})...",
+                        stageStats = stats
+                    )
+                )
+                val fetchedWave = coroutineScope {
+                    wave.map { src ->
+                        async(Dispatchers.IO) {
+                            val list = MultiSourceHarvester.fetchSingleSourceConfigs(
+                                url = src.url,
+                                title = src.title,
+                                sourceType = src.sourceType,
+                                context = context,
+                                utlsFingerprint = settings.utlsFingerprint,
+                                timeoutMs = 7_500L
+                            )
+                            src to list
+                        }
+                    }.awaitAll()
+                }
+                if (cancelled) throw CancellationException("Stopped by user")
+
+                val promising = fetchedWave.filter { it.second.isNotEmpty() }
+                if (promising.isEmpty()) {
+                    fetchedWave.forEach { (src, _) ->
+                        SourceRankStore.recordOutcome(context, src.url, src.title, verifiedCount = 0)
+                    }
+                    continue
+                }
+
+                // Sample a small random batch per feed and focus immediately on the first working feed
+                for ((src, allConfigs) in promising) {
+                    if (cancelled) throw CancellationException("Stopped by user")
+                    val sample = allConfigs.shuffled().take(12)
+                    onProgress(
+                        PipelineProgress(
+                            stage = ConnectionStage.STAGE_HTTP,
+                            current = 0,
+                            total = sample.size,
+                            message = "Random-testing ${sample.size} from ${src.title.take(26)}...",
+                            stageStats = stats.copy(harvested = stats.harvested + allConfigs.size)
+                        )
+                    )
+                    val firstWinners = probeSampleQuickly(
+                        candidates = sample,
+                        settings = settings,
+                        caps = caps,
+                        probeDesync = probeDesync,
+                        tcpTimeoutMs = 1200,
+                        maxTcpAlive = 7,
+                        targetVerified = 2
+                    )
+                    if (firstWinners.isNotEmpty()) {
+                        // Feed is alive! Do one tiny extra focus sample from the SAME feed if we only got 1 winner
+                        val extraWinners = if (firstWinners.size < 2 && allConfigs.size > sample.size) {
+                            val usedFps = sample.map { it.parsed.fingerprint }.toSet()
+                            val extraSample = allConfigs.filterNot { it.parsed.fingerprint in usedFps }.shuffled().take(8)
+                            if (extraSample.isNotEmpty()) {
+                                probeSampleQuickly(
+                                    candidates = extraSample,
+                                    settings = settings,
+                                    caps = caps,
+                                    probeDesync = probeDesync,
+                                    tcpTimeoutMs = 1100,
+                                    maxTcpAlive = 4,
+                                    targetVerified = 1
+                                )
+                            } else emptyList()
+                        } else emptyList()
+
+                        val mergedWinners = (firstWinners + extraWinners)
+                            .distinctBy { it.first.fingerprint }
+                            .sortedBy { it.second.pingMs }
+                            .take(3)
+
+                        onProgress(
+                            PipelineProgress(
+                                stage = ConnectionStage.STAGE_SERVICES,
+                                current = 0,
+                                total = mergedWinners.size,
+                                message = "Focusing on ${src.title.take(24)} • checking services...",
+                                stageStats = stats.copy(
+                                    harvested = stats.harvested + allConfigs.size,
+                                    httpPassed = mergedWinners.size
+                                )
+                            )
+                        )
+                        val finalized = finalizeFastWinners(mergedWinners, settings, now)
+                        val avgPing = finalized.mapNotNull { it.pingMs.takeIf { p -> p > 0 } }.average().let { if (it.isNaN()) -1 else it.toInt() }
+                        val avgSanc = finalized.map { it.unlockedServices().size }.average().let { if (it.isNaN()) -1 else it.toInt() }
+                        SourceRankStore.recordOutcome(
+                            context = context,
+                            url = src.url,
+                            label = src.title,
+                            verifiedCount = finalized.size,
+                            avgLatencyMs = avgPing,
+                            sanctionedPassed = avgSanc
+                        )
+                        // Opportunistically cache a few extra raw candidates from the winning feed without blocking
+                        upsertChunked(finalized)
+                        CrashAndLogStore.recordEvent("FAST_CONNECT", "Tier 2 ranked feed hit (${src.title}): ${finalized.size} verified")
+                        return@withContext finalized
+                    } else {
+                        SourceRankStore.recordOutcome(context, src.url, src.title, verifiedCount = 0)
+                    }
+                }
+            }
+        }
+
+        if (cancelled) throw CancellationException("Stopped by user")
+
+        // --- TIER 3: Smart Multi-Query Live Discovery (fallback when cache & ranked feeds miss) ---
+        onProgress(
+            PipelineProgress(
+                stage = ConnectionStage.HARVESTING,
+                message = "Discovering fresh live feeds across GitHub, Workers & web...",
+                stageStats = stats
+            )
+        )
+        val liveFeeds = MultiSourceHarvester.discoverLiveCandidates(targetCount = 14)
+        if (liveFeeds.isNotEmpty()) {
+            val rankedLive = liveFeeds.sortedByDescending { SourceRankStore.scoreForUrl(it.url, withExplorationJitter = true) }
+            for (wave in rankedLive.chunked(3)) {
+                if (cancelled) throw CancellationException("Stopped by user")
+                val fetchedWave = coroutineScope {
+                    wave.map { res ->
+                        async(Dispatchers.IO) {
+                            val list = MultiSourceHarvester.fetchSingleSourceConfigs(
+                                url = res.url,
+                                title = "Live:${res.source} ${res.title.take(22)}",
+                                sourceType = "WEB",
+                                context = context,
+                                utlsFingerprint = settings.utlsFingerprint,
+                                timeoutMs = 7_500L
+                            )
+                            res to list
+                        }
+                    }.awaitAll()
+                }
+                for ((res, configs) in fetchedWave) {
+                    if (cancelled) throw CancellationException("Stopped by user")
+                    if (configs.isEmpty()) {
+                        SourceRankStore.recordOutcome(context, res.url, res.title, verifiedCount = 0)
+                        continue
+                    }
+                    val sample = configs.shuffled().take(12)
+                    onProgress(
+                        PipelineProgress(
+                            stage = ConnectionStage.STAGE_HTTP,
+                            current = 0,
+                            total = sample.size,
+                            message = "Testing ${sample.size} from live feed (${res.source})...",
+                            stageStats = stats.copy(harvested = stats.harvested + configs.size)
+                        )
+                    )
+                    val winners = probeSampleQuickly(
+                        candidates = sample,
+                        settings = settings,
+                        caps = caps,
+                        probeDesync = probeDesync,
+                        tcpTimeoutMs = 1200,
+                        maxTcpAlive = 7,
+                        targetVerified = 2
+                    )
+                    if (winners.isNotEmpty()) {
+                        onProgress(
+                            PipelineProgress(
+                                stage = ConnectionStage.STAGE_SERVICES,
+                                current = 0,
+                                total = winners.size,
+                                message = "Checking services on newly discovered proxy...",
+                                stageStats = stats.copy(httpPassed = winners.size)
+                            )
+                        )
+                        val finalized = finalizeFastWinners(winners.take(3), settings, now)
+                        val avgPing = finalized.mapNotNull { it.pingMs.takeIf { p -> p > 0 } }.average().let { if (it.isNaN()) -1 else it.toInt() }
+                        val avgSanc = finalized.map { it.unlockedServices().size }.average().let { if (it.isNaN()) -1 else it.toInt() }
+                        SourceRankStore.recordOutcome(
+                            context = context,
+                            url = res.url,
+                            label = "Live:${res.source}",
+                            verifiedCount = finalized.size,
+                            avgLatencyMs = avgPing,
+                            sanctionedPassed = avgSanc
+                        )
+                        upsertChunked(finalized)
+                        CrashAndLogStore.recordEvent("FAST_CONNECT", "Tier 3 live discovery hit (${res.url}): ${finalized.size} verified")
+                        return@withContext finalized
+                    } else {
+                        SourceRankStore.recordOutcome(context, res.url, res.title, verifiedCount = 0)
+                    }
+                }
+            }
+        }
+
+        // Last resort: return empty cleanly so UI/tile notifies user
+        onProgress(
+            PipelineProgress(
+                stage = ConnectionStage.ERROR,
+                message = "No reachable proxy passed quick verification.",
+                stageStats = stats
+            )
+        )
+        emptyList()
+    }
+
+    private suspend fun probeSampleQuickly(
+        candidates: List<HarvestedProxy>,
+        settings: UserSettings,
+        caps: CoreCapabilities,
+        probeDesync: com.mariaray.app.data.model.DesyncMode,
+        tcpTimeoutMs: Int,
+        maxTcpAlive: Int,
+        targetVerified: Int
+    ): List<Triple<ParsedProxy, ProbeOutcome, String>> = coroutineScope {
+        val tcpAlive = ConcurrentLinkedQueue<Pair<ParsedProxy, Pair<Int, String>>>()
+        val tcpSem = Semaphore(settings.tcpConcurrency.coerceAtLeast(8))
+        candidates.map { item ->
+            async(Dispatchers.IO) {
+                tcpSem.withPermit {
+                    if (cancelled) return@withPermit
+                    val ping = runner.tcpAndTlsPreFlight(item.parsed, timeoutMs = tcpTimeoutMs)
+                    if (ping > 0) tcpAlive.add(item.parsed to (ping to item.sourceLabel))
+                }
+            }
+        }.awaitAll()
+
+        if (cancelled || tcpAlive.isEmpty()) return@coroutineScope emptyList()
+
+        val sortedTcp = tcpAlive.toList()
+            .sortedBy { it.second.first }
+            .let { list ->
+                if (caps.hasAnyCore) list else list.filter { runner.canProbeWithoutNativeCore(it.first) }
+            }
+            .take(maxTcpAlive)
+
+        if (sortedTcp.isEmpty()) return@coroutineScope emptyList()
+
+        val verified = ConcurrentLinkedQueue<Triple<ParsedProxy, ProbeOutcome, String>>()
+        val httpSem = Semaphore(settings.probeConcurrency.coerceAtLeast(4))
+        sortedTcp.map { (parsed, meta) ->
+            async(Dispatchers.IO) {
+                httpSem.withPermit {
+                    if (cancelled || verified.size >= targetVerified) return@withPermit
+                    val outcome = runCatching {
+                        runner.verifyHttpAndSpeed(
+                            proxy = parsed,
+                            utlsFingerprint = settings.utlsFingerprint,
+                            measureSpeed = false,
+                            desyncMode = probeDesync
+                        )
+                    }.getOrNull()
+                    if (outcome != null && outcome.passed) {
+                        verified.add(Triple(parsed, outcome, meta.second))
+                    }
+                }
+            }
+        }.awaitAll()
+
+        verified.toList().sortedBy { it.second.pingMs }
+    }
+
+    private suspend fun finalizeFastWinners(
+        winners: List<Triple<ParsedProxy, ProbeOutcome, String>>,
+        settings: UserSettings,
+        now: Long
+    ): List<ProxyNodeEntity> = coroutineScope {
+        val entities = winners.map { (parsed, outcome, srcLabel) ->
+            async(Dispatchers.IO) {
+                val svcMap = runCatching {
+                    runner.probeSanctionedServices(
+                        proxy = parsed,
+                        utlsFingerprint = settings.utlsFingerprint,
+                        knownExitCountry = outcome.exitCountry
+                    )
+                }.getOrDefault(emptyMap())
+                ProxyNodeEntity(
+                    fingerprint = parsed.fingerprint,
+                    rawUri = parsed.rawUri,
+                    remark = parsed.remark,
+                    protocol = parsed.protocol.name,
+                    host = parsed.host,
+                    port = parsed.port,
+                    transport = parsed.transport,
+                    security = parsed.security,
+                    preferredCore = outcome.coreUsed.name,
+                    sourceLabel = srcLabel,
+                    pingMs = outcome.pingMs,
+                    speedKbps = outcome.speedKbps,
+                    isVerified = true,
+                    servicesJson = ProxyNodeEntity.encodeServices(svcMap),
+                    lastTestedAt = now
+                )
+            }
+        }.awaitAll()
+
+        entities.sortedWith(
+            compareByDescending<ProxyNodeEntity> { node ->
+                if (settings.requiredServices.isEmpty()) 0
+                else {
+                    val unlocked = node.unlockedServices().map { it.id }.toSet()
+                    settings.requiredServices.count { it in unlocked }
+                }
+            }.thenByDescending { it.unlockedServices().size }
+                .thenBy { if (it.pingMs > 0) it.pingMs else Int.MAX_VALUE }
+        )
+    }
 
     suspend fun runFullPipeline(
         settings: UserSettings,
@@ -412,6 +882,19 @@ class FastFilterEngine(private val context: Context) {
                 .thenByDescending { it.speedKbps }
                 .thenBy { it.pingMs }
         )
+
+        // Feed verified results & sanctioned pass counts back to SourceRankStore
+        sortedFinal.groupBy { it.sourceLabel }.forEach { (label, nodes) ->
+            val avgPing = nodes.mapNotNull { it.pingMs.takeIf { p -> p > 0 } }.average().let { if (it.isNaN()) -1 else it.toInt() }
+            val avgSanc = nodes.map { it.unlockedServices().size }.average().let { if (it.isNaN()) -1 else it.toInt() }
+            SourceRankStore.recordOutcomeByLabel(
+                context = context,
+                label = label,
+                verifiedCount = nodes.size,
+                avgLatencyMs = avgPing,
+                sanctionedPassed = avgSanc
+            )
+        }
 
         upsertChunked(sortedFinal)
         sortedFinal

@@ -19,14 +19,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -52,6 +55,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +85,7 @@ fun DesktopMeshScreen(
     var showGuardMenu by remember { mutableStateOf(false) }
     var showPickProxyDialog by remember { mutableStateOf(false) }
     var showRoomDialog by remember { mutableStateOf(false) }
+    var showRelaysPanel by remember { mutableStateOf(false) }
     val expandedEvents = remember { mutableStateMapOf<String, Boolean>() }
 
     val channelEvents = remember(state.meshEvents, state.selectedChannelId) {
@@ -153,6 +162,64 @@ fun DesktopMeshScreen(
                 Icon(Icons.Default.Add, contentDescription = "Room / Peer")
                 Spacer(Modifier.width(4.dp))
                 Text("New Room / Join")
+            }
+            OutlinedButton(
+                onClick = { showRelaysPanel = !showRelaysPanel },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("mesh_relays_toggle_btn")
+            ) {
+                Icon(Icons.Default.Router, contentDescription = "Relays & LAN")
+                Spacer(Modifier.width(4.dp))
+                Text("Relays (${state.meshSnapshot.connectedRelays}/${state.meshSnapshot.relayStatuses.size})")
+            }
+        }
+
+        if (showRelaysPanel) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MariaColors.SurfaceNavy),
+                border = BorderStroke(1.dp, MariaColors.CyanDim),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Local Endpoints & Live Nostr Relays", style = MaterialTheme.typography.titleMedium, color = MariaColors.LuminousCyan)
+                        IconButton(onClick = { controller.connectMesh() }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Reconnect relays", tint = MariaColors.LuminousCyan)
+                        }
+                    }
+                    state.meshSnapshot.localUrls.take(3).forEach { localUrl ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("LAN: $localUrl", style = MaterialTheme.typography.labelSmall, color = MariaColors.InkPrimary, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { onCopyText(localUrl, "Copied LAN relay URL") }) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy LAN URL", tint = MariaColors.InkSecondary)
+                            }
+                            IconButton(onClick = { onShowQr("LAN Mesh Relay", localUrl) }) {
+                                Icon(Icons.Default.QrCode2, contentDescription = "Show LAN QR", tint = MariaColors.LuminousCyan)
+                            }
+                        }
+                    }
+                    state.meshSnapshot.relayStatuses.forEach { rs ->
+                        val color = when (rs.status) {
+                            "CONNECTED" -> MariaColors.EmeraldSignal
+                            "CONNECTING" -> MariaColors.AmberWarning
+                            else -> MariaColors.CoralError
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${rs.status} • ${rs.url} (${rs.detail})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = color,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (rs.isCustom) {
+                                IconButton(onClick = { controller.removeCustomRelay(rs.url) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Remove custom relay", tint = MariaColors.CoralError)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -298,7 +365,16 @@ fun DesktopMeshScreen(
                 onValueChange = { msgText = it },
                 placeholder = { Text(strings.meshSendHint) },
                 singleLine = true,
-                modifier = Modifier.weight(1f).testTag("mesh_message_input")
+                modifier = Modifier
+                    .weight(1f)
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown && ev.key == Key.Enter && msgText.isNotBlank()) {
+                            controller.sendMeshMessage(msgText)
+                            msgText = ""
+                            true
+                        } else false
+                    }
+                    .testTag("mesh_message_input")
             )
             Button(
                 onClick = {
@@ -307,7 +383,7 @@ fun DesktopMeshScreen(
                 },
                 modifier = Modifier.heightIn(min = 48.dp).testTag("mesh_send_btn")
             ) {
-                Icon(Icons.Default.Send, contentDescription = "Send")
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
             }
         }
     }

@@ -65,6 +65,9 @@ data class DesktopUiState(
     val isDownloadingCores: Boolean = false,
     val coreDownloadLog: String = "",
     val proxies: List<VerifiedProxyRecord> = emptyList(),
+    val isBatchTesting: Boolean = false,
+    val batchTestStatus: String = "",
+    val coreLogs: List<String> = emptyList(),
     val feeds: List<SubscriptionFeed> = emptyList(),
     val isSearchingSubs: Boolean = false,
     val searchResults: List<SubLinkResult> = emptyList(),
@@ -120,6 +123,7 @@ class DesktopController {
 
     init {
         meshEngine.setCustomRelays(_uiState.value.customRelays.map { it.url })
+        meshEngine.setTrackedChannels(_uiState.value.meshChannels.map { it.channelId })
         scope.launch {
             meshEngine.state.collect { snap ->
                 _uiState.update { it.copy(meshSnapshot = snap) }
@@ -168,9 +172,32 @@ class DesktopController {
     }
 
     fun updateSettings(transform: (SharedSettings) -> SharedSettings) {
-        val next = transform(_uiState.value.settings)
+        val prev = _uiState.value.settings
+        val next = transform(prev)
         store.saveSettings(next)
         _uiState.update { it.copy(settings = next) }
+        // Hot-apply or clear OS system proxy immediately when toggling while tunnel is active
+        val st = _uiState.value
+        if (st.progress.stage == ConnectionStage.CONNECTED &&
+            (prev.applySystemProxy != next.applySystemProxy || prev.routingMode != next.routingMode)
+        ) {
+            val port = st.progress.localSocksPort
+            if (next.applySystemProxy && next.routingMode != RoutingMode.DIRECT_TEST) {
+                val msg = DesktopSystemProxy.enable(port, port + 1)
+                _uiState.update {
+                    it.copy(progress = it.progress.copy(systemProxyEnabled = DesktopSystemProxy.isApplied, message = msg))
+                }
+            } else {
+                DesktopSystemProxy.disable()
+                _uiState.update {
+                    it.copy(progress = it.progress.copy(systemProxyEnabled = false, message = "Manual SOCKS5 :$port / HTTP :${port + 1}"))
+                }
+            }
+        }
+    }
+
+    fun refreshCoreLogs() {
+        _uiState.update { it.copy(coreLogs = coreRunner.getRecentCoreLogs()) }
     }
 
     fun setLanguage(lang: AppLanguage) = updateSettings { it.copy(languageCode = lang.code) }
@@ -345,8 +372,10 @@ class DesktopController {
             _uiState.update { it.copy(proxies = candidateRecords) }
         }
 
-        val best = candidateRecords.firstOrNull { it.isVerified } ?: candidateRecords.first()
-        startTunnelWithRecord(best)
+        val candidatesToTry = candidateRecords.filter { it.isVerified }.ifEmpty { candidateRecords }.take(4)
+        for (node in candidatesToTry) {
+            if (startTunnelWithRecord(node)) return
+        }
     }
 
     fun connectSpecificNode(fingerprint: String) {
@@ -357,7 +386,7 @@ class DesktopController {
         }
     }
 
-    private fun startTunnelWithRecord(node: VerifiedProxyRecord) {
+    private fun startTunnelWithRecord(node: VerifiedProxyRecord): Boolean {
         val st = _uiState.value
         val socksPort = st.settings.localSocksPort.coerceIn(1025, 65000)
         val httpPort = socksPort + 1
@@ -379,10 +408,14 @@ class DesktopController {
             desyncMode = if (st.settings.antiDpiDesync) st.settings.desyncMode else DesyncMode.OFF
         )
         if (!ok) {
+            val detail = coreRunner.lastTunnelError.ifBlank { "Core failed to bind local port :$socksPort" }
             _uiState.update {
-                it.copy(progress = PipelineProgress(ConnectionStage.ERROR, message = "Core failed to bind local port :$socksPort"))
+                it.copy(
+                    coreLogs = coreRunner.getRecentCoreLogs(),
+                    progress = PipelineProgress(ConnectionStage.ERROR, message = detail)
+                )
             }
-            return
+            return false
         }
         val proxyMsg = if (st.settings.applySystemProxy && st.settings.routingMode != RoutingMode.DIRECT_TEST) {
             DesktopSystemProxy.enable(socksPort, httpPort)
@@ -392,6 +425,7 @@ class DesktopController {
         }
         _uiState.update {
             it.copy(
+                coreLogs = coreRunner.getRecentCoreLogs(),
                 progress = PipelineProgress(
                     stage = ConnectionStage.CONNECTED,
                     message = "$proxyMsg • ${node.pingMs.takeIf { p -> p > 0 } ?: "--"}ms",
@@ -403,6 +437,7 @@ class DesktopController {
                 )
             )
         }
+        return true
     }
 
     fun disconnect() {
@@ -476,6 +511,65 @@ class DesktopController {
         _uiState.update { it.copy(proxies = emptyList()) }
     }
 
+    fun testAllProxies(limit: Int = 24) {
+        if (_uiState.value.isBatchTesting) return
+        val targets = _uiState.value.proxies.take(limit)
+        if (targets.isEmpty()) return
+        scope.launch {
+            val st = _uiState.value
+            _uiState.update { it.copy(isBatchTesting = true, batchTestStatus = "Testing 0/${targets.size}...") }
+            val sem = Semaphore(st.settings.httpConcurrency.coerceIn(2, 10))
+            val results = ConcurrentHashMap<String, VerifiedProxyRecord>()
+            val done = java.util.concurrent.atomic.AtomicInteger(0)
+            coroutineScope {
+                targets.map { rec ->
+                    async(Dispatchers.IO) {
+                        sem.withPermit {
+                            val parsed = UnifiedConfigParser.parse(rec.rawUri)
+                            if (parsed != null) {
+                                val res = coreRunner.verifyNodeWithCore(
+                                    proxy = parsed,
+                                    utlsFingerprint = st.settings.utlsFingerprint,
+                                    desyncMode = if (st.settings.antiDpiDesync) st.settings.desyncMode else DesyncMode.OFF,
+                                    requiredServices = st.settings.requiredServices,
+                                    measureSpeed = true
+                                )
+                                results[rec.fingerprint] = rec.copy(
+                                    pingMs = if (res.passed) res.pingMs else -1,
+                                    speedKbps = res.speedKbps,
+                                    exitCountry = res.exitCountry.ifBlank { rec.exitCountry },
+                                    exitIp = res.exitIp.ifBlank { rec.exitIp },
+                                    unlockedServicesJson = res.unlockedServicesJson,
+                                    isVerified = res.passed,
+                                    lastTestedAt = System.currentTimeMillis()
+                                )
+                            }
+                            val count = done.incrementAndGet()
+                            _uiState.update { it.copy(batchTestStatus = "Testing $count/${targets.size}...") }
+                        }
+                    }
+                }.awaitAll()
+            }
+            val merged = _uiState.value.proxies.map { results[it.fingerprint] ?: it }
+            val sorted = ProxySorter.sort(merged, _uiState.value.settings.sortConfig, _uiState.value.settings.requiredServices)
+            val okCount = results.values.count { it.isVerified }
+            store.saveProxies(sorted)
+            _uiState.update {
+                it.copy(
+                    proxies = sorted,
+                    isBatchTesting = false,
+                    batchTestStatus = "",
+                    statusBanner = "Verified $okCount/${targets.size} nodes"
+                )
+            }
+        }
+    }
+
+    fun exportProxiesBase64(nodes: List<VerifiedProxyRecord>): String {
+        val raw = nodes.joinToString("\n") { it.rawUri }
+        return com.mariaray.shared.util.MultiplatformUtils.encodeBase64(raw)
+    }
+
     fun importAndVerify(rawInput: String) {
         val t = rawInput.trim()
         if (t.isBlank()) return
@@ -533,7 +627,11 @@ class DesktopController {
                 val proxy = if (_uiState.value.progress.stage == ConnectionStage.CONNECTED) {
                     Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", _uiState.value.progress.localSocksPort))
                 } else null
-                MultiplatformHarvester.searchVerifiedSubscriptions(query, proxy)
+                MultiplatformHarvester.searchVerifiedSubscriptions(
+                    customQuery = query,
+                    socksProxy = proxy,
+                    githubToken = _uiState.value.settings.githubToken
+                )
             }.onSuccess { results ->
                 _uiState.update { it.copy(isSearchingSubs = false, searchResults = results) }
             }.onFailure { err ->
@@ -623,7 +721,11 @@ class DesktopController {
             freedomBridge = null
             _uiState.update { it.copy(bridgeRunning = false, bridgeEndpoints = emptyList()) }
         } else {
-            val server = JvmFreedomBridgeServer(5858) { _uiState.value.settings.localSocksPort }
+            val server = JvmFreedomBridgeServer(5858) {
+                val st = _uiState.value
+                if (st.progress.stage == ConnectionStage.CONNECTED) st.progress.localSocksPort
+                else st.settings.localSocksPort
+            }
             server.start()
             freedomBridge = server
             _uiState.update { it.copy(bridgeRunning = true, bridgeEndpoints = server.getShareEndpoints()) }
@@ -694,6 +796,7 @@ class DesktopController {
         )
         val next = listOf(ch) + _uiState.value.meshChannels
         store.saveChannels(next)
+        meshEngine.setTrackedChannels(next.map { it.channelId })
         _uiState.update { it.copy(meshChannels = next, selectedChannelId = ch.channelId) }
     }
 
@@ -703,6 +806,7 @@ class DesktopController {
                 val ch = MeshChannelRecord(parsed.channelId, parsed.name, isPrivate = true, secretKeyB64 = parsed.secretKeyB64, lastActivityAt = System.currentTimeMillis())
                 val next = (listOf(ch) + _uiState.value.meshChannels.filterNot { it.channelId == ch.channelId })
                 store.saveChannels(next)
+                meshEngine.setTrackedChannels(next.map { it.channelId })
                 parsed.peerEndpoint?.let { addCustomRelay(it) }
                 _uiState.update { it.copy(meshChannels = next, selectedChannelId = ch.channelId, statusBanner = "Joined room ${ch.name}") }
             }

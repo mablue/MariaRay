@@ -207,6 +207,11 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             loadInstalledLauncherApps()
             refreshDiagnosticsSummary()
             meshManager.ensureInitializedAndMaybeStart()
+            // Gentle TCP-only cache pre-warm (zero subscription downloads)
+            if (progress.value.stage == ConnectionStage.IDLE) {
+                delay(1_200L)
+                runCatching { filterEngine.prewarmLight(maxNodes = 4) }
+            }
         }
         // Optional lightweight cached proxy re-ranker (strictly OFF by default; never runs full pipeline)
         viewModelScope.launch {
@@ -652,7 +657,8 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                 MultiSourceHarvester.advancedSearch(
                     query = query,
                     context = getApplication(),
-                    utlsFingerprint = settings.value.utlsFingerprint
+                    utlsFingerprint = settings.value.utlsFingerprint,
+                    githubToken = settings.value.githubToken
                 )
             }
                 .onSuccess {

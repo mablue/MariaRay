@@ -22,7 +22,9 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -36,10 +38,15 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mariaray.desktop.DesktopController
 import com.mariaray.desktop.DesktopUiState
@@ -297,6 +304,54 @@ fun DesktopHomeScreen(
                         }
                         IconButton(onClick = { onShowQr("Freedom Bridge LAN", "socks5://$ep") }) {
                             Icon(Icons.Default.QrCode2, contentDescription = strings.showQr, tint = MariaColors.LuminousCyan)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.coreLogs.isNotEmpty() || state.progress.stage == ConnectionStage.ERROR) {
+            var expandedLogs by remember { mutableStateOf(state.progress.stage == ConnectionStage.ERROR) }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MariaColors.SurfaceNavy),
+                border = BorderStroke(1.dp, MariaColors.BorderHairline),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Terminal, contentDescription = "Core Logs", tint = MariaColors.LuminousCyan)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Core Engine Logs (${state.coreLogs.size})", style = MaterialTheme.typography.titleMedium, color = MariaColors.InkPrimary)
+                        }
+                        Row {
+                            IconButton(onClick = { controller.refreshCoreLogs() }) {
+                                Icon(Icons.Default.Refresh, contentDescription = "Refresh logs", tint = MariaColors.InkSecondary)
+                            }
+                            IconButton(onClick = { onCopyText(state.coreLogs.joinToString("\n"), "Copied core logs") }) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy logs", tint = MariaColors.InkSecondary)
+                            }
+                            OutlinedButton(
+                                onClick = { expandedLogs = !expandedLogs },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(if (expandedLogs) "Hide" else "Show")
+                            }
+                        }
+                    }
+                    if (expandedLogs) {
+                        state.coreLogs.takeLast(12).forEach { line ->
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (line.contains("ERROR", true) || line.contains("FATAL", true)) MariaColors.CoralError else MariaColors.InkSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

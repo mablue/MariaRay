@@ -57,6 +57,10 @@ targets:
         CODE_SIGN_ENTITLEMENTS: TunnelExtension/TunnelExtension.entitlements
         SWIFT_VERSION: "5.9"
         ENABLE_BITCODE: NO
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-framework"
+          - "Shared"
         FRAMEWORK_SEARCH_PATHS:
           - "$(inherited)"
           - "../shared/build/XCFrameworks/release"

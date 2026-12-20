@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.Card
@@ -93,6 +94,24 @@ fun DesktopProxiesScreen(
                 color = MariaColors.InkPrimary
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { controller.testAllProxies(24) },
+                    enabled = !state.isBatchTesting && state.proxies.isNotEmpty(),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("proxies_batch_test_btn")
+                ) {
+                    Icon(Icons.Default.Speed, contentDescription = "Verify Top 24")
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (state.isBatchTesting) state.batchTestStatus.ifBlank { "Testing..." } else "Verify Top 24")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val b64 = controller.exportProxiesBase64(filtered)
+                        if (b64.isNotBlank()) onCopyText(b64, "Copied Base64 sub (${filtered.size} nodes)")
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("proxies_export_b64_btn")
+                ) {
+                    Text("Base64")
+                }
                 OutlinedButton(
                     onClick = {
                         val list = filtered.joinToString("\n") { it.rawUri }

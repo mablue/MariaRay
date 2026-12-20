@@ -151,6 +151,70 @@ enum class SanctionedService(
         probeUrl = "https://open.spotify.com/",
         expectedTokens = listOf("spotify", "<html"),
         acceptedCodes = 200..399
+    ),
+    CLAUDE(
+        id = "claude",
+        displayName = "Claude",
+        shortBadge = "Cld",
+        probeUrl = "https://claude.ai/cdn-cgi/trace",
+        expectedTokens = listOf("ip=", "loc="),
+        acceptedCodes = 200..299
+    ),
+    DOCKER_HUB(
+        id = "docker_hub",
+        displayName = "Docker Hub",
+        shortBadge = "Dkr",
+        probeUrl = "https://hub.docker.com/v2/repositories/library/alpine/",
+        expectedTokens = listOf("alpine", "name"),
+        acceptedCodes = 200..299
+    ),
+    REDDIT(
+        id = "reddit",
+        displayName = "Reddit",
+        shortBadge = "Rdt",
+        probeUrl = "https://www.reddit.com/robots.txt",
+        expectedTokens = listOf("user-agent", "disallow"),
+        acceptedCodes = 200..299
+    ),
+    DISCORD(
+        id = "discord",
+        displayName = "Discord",
+        shortBadge = "Dsc",
+        probeUrl = "https://discord.com/api/v10/gateway",
+        expectedTokens = listOf("url", "wss://"),
+        acceptedCodes = 200..299
+    ),
+    FIGMA(
+        id = "figma",
+        displayName = "Figma",
+        shortBadge = "Fgm",
+        probeUrl = "https://www.figma.com/",
+        expectedTokens = listOf("figma", "<html", "<!doctype"),
+        acceptedCodes = 200..399
+    ),
+    CANVA(
+        id = "canva",
+        displayName = "Canva",
+        shortBadge = "Cnv",
+        probeUrl = "https://www.canva.com/",
+        expectedTokens = listOf("canva", "<html", "<!doctype"),
+        acceptedCodes = 200..399
+    ),
+    NETFLIX(
+        id = "netflix",
+        displayName = "Netflix",
+        shortBadge = "Nfx",
+        probeUrl = "https://www.netflix.com/title/80018499",
+        expectedTokens = listOf("netflix", "<html", "<!doctype"),
+        acceptedCodes = 200..399
+    ),
+    CLOUDFLARE(
+        id = "cloudflare",
+        displayName = "Cloudflare",
+        shortBadge = "CF",
+        probeUrl = "https://www.cloudflare.com/cdn-cgi/trace",
+        expectedTokens = listOf("ip=", "loc="),
+        acceptedCodes = 200..299
     );
 
     @Suppress("unused")

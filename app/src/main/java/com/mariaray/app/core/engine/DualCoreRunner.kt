@@ -13,6 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -68,7 +70,8 @@ class DualCoreRunner(private val context: Context) {
             SanctionedService.AI_STUDIO,
             SanctionedService.GEMINI,
             SanctionedService.OPENAI,
-            SanctionedService.COLAB
+            SanctionedService.COLAB,
+            SanctionedService.CLAUDE
         )
 
         // Regions explicitly unsupported/geo-blocked by Google AI Studio, Gemini, and OpenAI
@@ -383,12 +386,15 @@ class DualCoreRunner(private val context: Context) {
                 return@coroutineScope SanctionedService.entries.associateWith { ServiceStatus.BLOCKED }
             }
             val client = socksClient(port, 5)
+            val svcSem = Semaphore(8)
             val exitCountry = knownExitCountry.ifBlank {
                 verifyAntiDpiHttpWithClient(socksClient(port, 4)).exitCountry
             }
             SanctionedService.entries.map { service ->
                 async(Dispatchers.IO) {
-                    service to checkSingleService(client, service, exitCountry)
+                    svcSem.withPermit {
+                        service to checkSingleService(client, service, exitCountry)
+                    }
                 }
             }.awaitAll().toMap()
         } finally {

@@ -52,7 +52,15 @@ enum class SanctionedService(
     ANDROID_SDK("android_sdk", "Android SDK", "SDK", "https://dl.google.com/android/repository/repository2-1.xml", listOf("sdk-repository", "xml"), 200..299),
     GITHUB("github", "GitHub", "GH", "https://api.github.com/zen", emptyList(), 200..299),
     X_TWITTER("x_twitter", "X / Twitter", "X", "https://x.com/", listOf("twitter", "x.com", "<html", "<!doctype"), 200..399),
-    SPOTIFY("spotify", "Spotify", "Spt", "https://open.spotify.com/", listOf("spotify", "<html"), 200..399)
+    SPOTIFY("spotify", "Spotify", "Spt", "https://open.spotify.com/", listOf("spotify", "<html"), 200..399),
+    CLAUDE("claude", "Claude", "Cld", "https://claude.ai/cdn-cgi/trace", listOf("ip=", "loc="), 200..299),
+    DOCKER_HUB("docker_hub", "Docker Hub", "Dkr", "https://hub.docker.com/v2/repositories/library/alpine/", listOf("alpine", "name"), 200..299),
+    REDDIT("reddit", "Reddit", "Rdt", "https://www.reddit.com/robots.txt", listOf("user-agent", "disallow"), 200..299),
+    DISCORD("discord", "Discord", "Dsc", "https://discord.com/api/v10/gateway", listOf("url", "wss://"), 200..299),
+    FIGMA("figma", "Figma", "Fgm", "https://www.figma.com/", listOf("figma", "<html", "<!doctype"), 200..399),
+    CANVA("canva", "Canva", "Cnv", "https://www.canva.com/", listOf("canva", "<html", "<!doctype"), 200..399),
+    NETFLIX("netflix", "Netflix", "Nfx", "https://www.netflix.com/title/80018499", listOf("netflix", "<html", "<!doctype"), 200..399),
+    CLOUDFLARE("cloudflare", "Cloudflare", "CF", "https://www.cloudflare.com/cdn-cgi/trace", listOf("ip=", "loc="), 200..299)
 }
 
 @Serializable

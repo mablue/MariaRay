@@ -216,9 +216,9 @@ jobs:
           ARCH=$(uname -m)
 
           mkdir -p dist-macos
-          DMG_FILE=$(find desktopApp/build/compose/binaries/main/dmg -name "*.dmg" | head -n 1)
+          DMG_FILE=$(find desktopApp/build/compose/binaries/main/dmg -name "*.dmg" 2>/dev/null | head -n 1 || true)
           [ -n "$DMG_FILE" ] && cp "$DMG_FILE" "dist-macos/mariaray-${VER}-${SHA}-macos-${ARCH}.dmg"
-          (cd desktopApp/build/compose/binaries/main/app && zip -ry "../../../../../dist-macos/mariaray-${VER}-${SHA}-macos-${ARCH}.app.zip" MariaRay.app)
+          (cd desktopApp/build/compose/binaries/main/app && zip -ry "$GITHUB_WORKSPACE/dist-macos/mariaray-${VER}-${SHA}-macos-${ARCH}.app.zip" MariaRay.app)
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
@@ -260,7 +260,7 @@ jobs:
           SHA=$(echo "${{ github.sha }}" | cut -c1-7)
 
           mkdir -p dist-ios
-          (cd shared/build/XCFrameworks/release && zip -ry "../../../../dist-ios/MariaRay-Shared-${VER}-${SHA}.xcframework.zip" Shared.xcframework)
+          (cd shared/build/XCFrameworks/release && zip -ry "$GITHUB_WORKSPACE/dist-ios/MariaRay-Shared-${VER}-${SHA}.xcframework.zip" Shared.xcframework)
 
           cd iosApp
           xcodegen generate
@@ -330,7 +330,7 @@ jobs:
           body: |
             Cross-platform builds for Windows, Linux, macOS, and iOS (v${{ steps.prep.outputs.ver }} / ${{ steps.prep.outputs.sha }}):
             - `mariaray-*-windows-x64.msi` & `*-windows-x64-portable.zip` (Windows 10/11 + System Proxy + Dual Core)
-            - `mariaray-*-linux-x64.deb` & `*.tar.gz` (Linux + GNOME System Proxy + Dual Core)
+            - `mariaray-*-linux-x64.deb` & `*.tar.gz` (Linux + GNOME/KDE System Proxy + Dual Core)
             - `mariaray-*-macos-*.dmg` & `*.app.zip` (macOS + networksetup Proxy + Dual Core)
             - `mariaray-*-ios-unsigned.ipa` & `MariaRay-Shared-*.xcframework.zip` (iOS + NetworkExtension)
           prerelease: true

@@ -137,18 +137,38 @@ object MultiSourceHarvester {
             }.awaitAll()
         }
 
-        // 2. Harvest user's enabled sources OR run randomized live discovery first if sources were cleared
+        // 2. Harvest user's enabled sources (ordered by historical performance rank) OR live discover
         if (enabledSources.isNotEmpty()) {
-            val nonTgSources = enabledSources.filterNot { isTelegramUrl(it.url) }
-            val tgSources = enabledSources.filter { isTelegramUrl(it.url) }
+            val rankedSources = SourceRankStore.rankSources(context, enabledSources)
+            val nonTgSources = rankedSources.filterNot { isTelegramUrl(it.url) }
+            val tgSources = rankedSources.filter { isTelegramUrl(it.url) }
 
             if (nonTgSources.isNotEmpty()) {
                 onProgress("Harvesting ${nonTgSources.size} active subscription feeds...")
                 nonTgSources.map { src ->
                     async(Dispatchers.IO) {
+                        val feedAdded = AtomicInteger(0)
+                        val started = System.currentTimeMillis()
                         withTimeoutOrNull(11_000) {
-                            fetchUrlExpandingGithub(src.url, src.title, src.sourceType, directClient, ::collectClassified)
+                            fetchUrlExpandingGithub(
+                                url = src.url,
+                                label = src.title,
+                                sourceHint = src.sourceType,
+                                httpClient = directClient
+                            ) { raw, lbl, hint, explicit ->
+                                val c = collectClassified(raw, lbl, hint, explicit)
+                                feedAdded.addAndGet(c)
+                                c
+                            }
                         }
+                        val elapsed = (System.currentTimeMillis() - started).toInt().coerceAtLeast(1)
+                        SourceRankStore.recordOutcome(
+                            context = context,
+                            url = src.url,
+                            label = src.title,
+                            verifiedCount = feedAdded.get(),
+                            avgLatencyMs = if (feedAdded.get() > 0) elapsed else -1
+                        )
                     }
                 }.awaitAll()
             }
@@ -251,13 +271,81 @@ object MultiSourceHarvester {
         list
     }
 
+    /**
+     * Quickly fetches genuine configs from ONE subscription source (or GitHub repo / hub page),
+     * registering its canonical key with [SourceRankStore] for downstream verification feedback.
+     */
+    suspend fun fetchSingleSourceConfigs(
+        url: String,
+        title: String,
+        sourceType: String = "WEB",
+        context: Context? = null,
+        utlsFingerprint: String = "chrome",
+        timeoutMs: Long = 7_500L
+    ): List<HarvestedProxy> = coroutineScope {
+        val byFp = ConcurrentHashMap<String, HarvestedProxy>()
+        SourceRankStore.ensureLoaded(context)
+        SourceRankStore.registerSourceLabel(url, title)
+
+        val collectFn: (String, String, String, Boolean) -> Int = { rawText, sourceLabel, hint, explicit ->
+            val classified = SubscriptionContentParser.classifyAndParse(
+                rawBody = rawText,
+                sourceHint = hint,
+                explicitSingleImport = explicit
+            )
+            if (!classified.isGenuineSubscription) 0
+            else {
+                var added = 0
+                for (p in classified.proxies) {
+                    if (byFp.putIfAbsent(p.fingerprint, HarvestedProxy(p, sourceLabel)) == null) {
+                        added++
+                    }
+                }
+                added
+            }
+        }
+
+        if (isTelegramUrl(url)) {
+            val tunnel = withTimeoutOrNull(6_000L) {
+                HarvestTunnelHelper.acquireVerifiedTelegramTunnel(context, utlsFingerprint)
+            }
+            if (tunnel != null) {
+                try {
+                    withTimeoutOrNull(timeoutMs) {
+                        val (html, _) = fetchText(url, tunnel.okHttpClient, suppress404 = true)
+                        if (html.isNotBlank()) collectFn(html, title, "TELEGRAM", false)
+                    }
+                } finally {
+                    tunnel.close()
+                }
+            }
+        } else {
+            withTimeoutOrNull(timeoutMs) {
+                fetchUrlExpandingGithub(
+                    url = url,
+                    label = title,
+                    sourceHint = sourceType,
+                    httpClient = directClient,
+                    collect = collectFn
+                )
+            }
+        }
+        byFp.values.toList()
+    }
+
+    suspend fun discoverLiveCandidates(targetCount: Int = 14): List<SubLinkResult> =
+        withTimeoutOrNull(11_000L) {
+            SubLinkFinder.randomizedLiveDiscover(httpClient = directClient, targetCount = targetCount)
+        }.orEmpty()
+
     suspend fun advancedSearch(
         query: String,
         context: Context? = null,
-        utlsFingerprint: String = "chrome"
+        utlsFingerprint: String = "chrome",
+        githubToken: String = ""
     ): List<SubLinkResult> = coroutineScope {
         val t0 = System.currentTimeMillis()
-        val base = SubLinkFinder.search(query, directClient)
+        val base = SubLinkFinder.search(query, directClient, githubToken = githubToken)
         val tgQuery = query.trim().ifBlank { "v2ray" }
 
         val tgCandidate = if (tgQuery.matches(Regex("^[a-zA-Z0-9_]{4,32}$"))) {
@@ -299,7 +387,7 @@ object MultiSourceHarvester {
             emptyList()
         }
 
-        val merged = (tgCandidate + base).distinctBy { it.url }
+        val merged = (tgCandidate + base).distinctBy { SubFetcher.canonicalDedupeKey(it.url) }
         CrashAndLogStore.recordSearch(
             "AdvancedSearch", query, "OK", merged.size, System.currentTimeMillis() - t0
         )
@@ -470,8 +558,8 @@ object MultiSourceHarvester {
             sourceHint = suggestedType.ifBlank { "WEB" },
             explicitSingleImport = false
         )
-        return@coroutineScope if (classified.isGenuineSubscription && classified.proxies.isNotEmpty()) {
-            VerifiedUrlInspection(
+        if (classified.isGenuineSubscription && classified.proxies.isNotEmpty()) {
+            return@coroutineScope VerifiedUrlInspection(
                 isValid = true,
                 normalizedUrl = normalized,
                 title = resolvedTitle,
@@ -480,17 +568,63 @@ object MultiSourceHarvester {
                 proxies = classified.proxies,
                 reason = classified.reason
             )
-        } else {
-            VerifiedUrlInspection(
-                isValid = false,
-                normalizedUrl = normalized,
-                title = resolvedTitle,
-                sourceType = suggestedType,
-                kindLabel = classified.kind.name,
-                proxies = emptyList(),
-                reason = classified.reason
-            )
         }
+
+        // Hub webpage fallback: follow embedded raw/sub links inside the page & verify by content
+        val embeddedLinks = SubscriptionContentParser.extractEmbeddedSubLinks(body, normalized, maxLinks = 4)
+            .map { SubFetcher.normalizeToFetchableUrl(it) }
+            .distinctBy { SubFetcher.canonicalDedupeKey(it) }
+            .filter { SubFetcher.canonicalDedupeKey(it) != SubFetcher.canonicalDedupeKey(normalized) }
+
+        if (embeddedLinks.isNotEmpty()) {
+            val byFp = ConcurrentHashMap<String, ParsedProxy>()
+            val matched = mutableListOf<String>()
+            var bestKind = "WEB"
+            val sem = Semaphore(3)
+            embeddedLinks.map { link ->
+                async(Dispatchers.IO) {
+                    sem.withPermit {
+                        withTimeoutOrNull(8_000) {
+                            val (subBody, _) = fetchText(link, directClient, suppress404 = true)
+                            if (subBody.isBlank()) null
+                            else {
+                                val subClass = SubscriptionContentParser.classifyAndParse(
+                                    rawBody = subBody,
+                                    sourceHint = if (link.contains("github")) "GITHUB" else "WEB",
+                                    explicitSingleImport = false
+                                )
+                                if (subClass.isGenuineSubscription && subClass.proxies.isNotEmpty()) link to subClass else null
+                            }
+                        }
+                    }
+                }
+            }.awaitAll().filterNotNull().forEach { (link, subClass) ->
+                matched += link
+                bestKind = subClass.kind.name
+                subClass.proxies.forEach { byFp.putIfAbsent(it.fingerprint, it) }
+            }
+            if (byFp.isNotEmpty()) {
+                return@coroutineScope VerifiedUrlInspection(
+                    isValid = true,
+                    normalizedUrl = if (matched.size == 1) matched.first() else normalized,
+                    title = resolvedTitle,
+                    sourceType = suggestedType,
+                    kindLabel = bestKind,
+                    proxies = byFp.values.toList(),
+                    reason = "${byFp.size} verified configs via ${matched.size} embedded link(s)"
+                )
+            }
+        }
+
+        return@coroutineScope VerifiedUrlInspection(
+            isValid = false,
+            normalizedUrl = normalized,
+            title = resolvedTitle,
+            sourceType = suggestedType,
+            kindLabel = classified.kind.name,
+            proxies = emptyList(),
+            reason = classified.reason
+        )
     }
 
     private suspend fun harvestTelegramSafely(
@@ -549,7 +683,24 @@ object MultiSourceHarvester {
             val isExplicitDirect = sourceHint.equals("CURATED", ignoreCase = true)
             val (body, code) = fetchText(cleanUrl, httpClient, suppress404 = cleanUrl.contains("raw.githubusercontent.com"))
             if (body.isNotBlank()) {
-                collect(body, label, sourceHint, isExplicitDirect)
+                val added = collect(body, label, sourceHint, isExplicitDirect)
+                if (added == 0 && !isExplicitDirect && !isTelegramUrl(cleanUrl)) {
+                    val embedded = SubscriptionContentParser.extractEmbeddedSubLinks(body, cleanUrl, maxLinks = 4)
+                        .map { SubFetcher.normalizeToFetchableUrl(it) }
+                        .distinctBy { SubFetcher.canonicalDedupeKey(it) }
+                        .filter { SubFetcher.canonicalDedupeKey(it) != SubFetcher.canonicalDedupeKey(cleanUrl) }
+                    if (embedded.isNotEmpty()) {
+                        val sem = Semaphore(3)
+                        embedded.map { emb ->
+                            async(Dispatchers.IO) {
+                                sem.withPermit {
+                                    val (subBody, _) = fetchText(emb, httpClient, suppress404 = true)
+                                    if (subBody.isNotBlank()) collect(subBody, label, "WEB", false)
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }
             } else if (code == 404 && cleanUrl.contains("raw.githubusercontent.com")) {
                 val m = Regex("""raw\.githubusercontent\.com/([^/]+)/([^/]+)/""").find(cleanUrl)
                 if (m != null) {

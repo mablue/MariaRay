@@ -50,21 +50,91 @@ object SubFetcher {
             .proxies.map { it.rawUri }
 
     fun normalizeToFetchableUrl(url: String): String {
-        val t = url.trim()
-        // Convert https://github.com/user/repo/blob/branch/path -> https://raw.githubusercontent.com/user/repo/branch/path
-        val blobMatch = Regex("""^https?://github\.com/([^/]+)/([^/]+)/blob/([^?#]+)""").find(t)
-        if (blobMatch != null) {
-            return "https://raw.githubusercontent.com/${blobMatch.groupValues[1]}/${blobMatch.groupValues[2]}/${blobMatch.groupValues[3]}"
+        val t = url.trim().substringBefore('#')
+        // Convert github.com/user/repo/(blob|raw)/(refs/heads/)?branch/path -> raw.githubusercontent.com/user/repo/branch/path
+        val ghFileMatch = Regex(
+            """^https?://(?:www\.)?github\.com/([^/]+)/([^/]+)/(?:blob|raw)/(?:refs/heads/)?([^?#]+)""",
+            RegexOption.IGNORE_CASE
+        ).find(t)
+        if (ghFileMatch != null) {
+            return "https://raw.githubusercontent.com/${ghFileMatch.groupValues[1]}/${ghFileMatch.groupValues[2]}/${ghFileMatch.groupValues[3]}"
+        }
+        // Normalize raw.githubusercontent.com/user/repo/refs/heads/branch/path -> .../branch/path
+        val rawRefsMatch = Regex(
+            """^https?://raw\.githubusercontent\.com/([^/]+)/([^/]+)/refs/heads/([^?#]+)""",
+            RegexOption.IGNORE_CASE
+        ).find(t)
+        if (rawRefsMatch != null) {
+            return "https://raw.githubusercontent.com/${rawRefsMatch.groupValues[1]}/${rawRefsMatch.groupValues[2]}/${rawRefsMatch.groupValues[3]}"
+        }
+        // Convert gist.github.com/user/id -> gist.githubusercontent.com/user/id/raw
+        val gistMatch = Regex(
+            """^https?://gist\.github\.com/([^/]+)/([a-fA-F0-9]+)(?:/(?:raw/?)?)?(?:\?.*)?$""",
+            RegexOption.IGNORE_CASE
+        ).find(t)
+        if (gistMatch != null) {
+            return "https://gist.githubusercontent.com/${gistMatch.groupValues[1]}/${gistMatch.groupValues[2]}/raw"
+        }
+        // Convert pastebin.com/id -> pastebin.com/raw/id
+        val pasteMatch = Regex(
+            """^https?://(?:www\.)?pastebin\.com/(?!raw/|u/|archive|tools|doc)([A-Za-z0-9]{6,12})/?$""",
+            RegexOption.IGNORE_CASE
+        ).find(t)
+        if (pasteMatch != null) {
+            return "https://pastebin.com/raw/${pasteMatch.groupValues[1]}"
+        }
+        // Convert rentry.co|org/id -> rentry.co|org/id/raw
+        val rentryMatch = Regex(
+            """^https?://(?:www\.)?(rentry\.(?:co|org))/([A-Za-z0-9_-]+)/?$""",
+            RegexOption.IGNORE_CASE
+        ).find(t)
+        if (rentryMatch != null) {
+            return "https://${rentryMatch.groupValues[1].lowercase()}/${rentryMatch.groupValues[2]}/raw"
         }
         return t
     }
 
+    /**
+     * Produces a canonical URL key so duplicates like github.com/blob, github.com/raw,
+     * raw.githubusercontent.com/refs/heads/..., ?raw=true, http vs https, or case differences collapse to one entry.
+     */
+    fun canonicalDedupeKey(url: String): String {
+        val norm = normalizeToFetchableUrl(url)
+        val noFrag = norm.substringBefore('#').trim()
+        val schemeStripped = noFrag
+            .replaceFirst(Regex("^https?://", RegexOption.IGNORE_CASE), "")
+            .replaceFirst(Regex("^www\\.", RegexOption.IGNORE_CASE), "")
+        val hostPart = schemeStripped.substringBefore('/').lowercase()
+        val rest = schemeStripped.substringAfter('/', "")
+        val pathPart = rest.substringBefore('?').trimEnd('/')
+        val queryRaw = rest.substringAfter('?', "")
+        val filteredQuery = if (queryRaw.isBlank()) "" else {
+            queryRaw.split('&')
+                .filter { p ->
+                    val k = p.substringBefore('=').lowercase()
+                    k.isNotBlank() && k !in setOf("raw", "plain", "ref") && !k.startsWith("utm_")
+                }
+                .sorted()
+                .joinToString("&")
+        }
+        val normalizedPath = when (hostPart) {
+            "raw.githubusercontent.com", "github.com", "gist.githubusercontent.com" -> pathPart.lowercase()
+            else -> pathPart
+        }
+        return buildString {
+            append(hostPart)
+            if (normalizedPath.isNotEmpty()) append('/').append(normalizedPath)
+            if (filteredQuery.isNotEmpty()) append('?').append(filteredQuery)
+        }
+    }
+
     fun isGithubRepoUrl(url: String): Boolean {
-        val normalized = url.trim()
+        val normalized = normalizeToFetchableUrl(url).trim()
         if (normalized.contains("raw.githubusercontent.com")) return false
         if (normalized.contains("gist.github.com")) return false
         if (normalized.contains("api.github.com")) return false
-        return Regex("""^https?://github\.com/[^/]+/[^/?#]+/?(?:\?.*)?$""").matches(normalized)
+        return Regex("""^https?://(?:www\.)?github\.com/[^/]+/[^/?#]+(?:/tree/[^?#]+)?/?(?:\?.*)?$""", RegexOption.IGNORE_CASE)
+            .matches(normalized)
     }
 
     fun discoverGithubSubUrls(
@@ -73,11 +143,14 @@ object SubFetcher {
         knownDefaultBranch: String? = null
     ): List<String> {
         return try {
-            val m = Regex("""github\.com/([^/]+)/([^/?#]+)""").find(repoUrl) ?: return emptyList()
+            val m = Regex("""github\.com/([^/]+)/([^/?#]+)(?:/tree/(?:refs/heads/)?([^/?#]+)(?:/([^?#]+))?)?""", RegexOption.IGNORE_CASE)
+                .find(repoUrl) ?: return emptyList()
             val user = m.groupValues[1]
             val repo = m.groupValues[2].removeSuffix(".git")
+            val treeBranch = m.groupValues[3].takeIf { it.isNotBlank() }
+            val treeSubpath = m.groupValues[4].trim('/').takeIf { it.isNotBlank() }
 
-            var branch = knownDefaultBranch?.takeIf { it.isNotBlank() } ?: ""
+            var branch = treeBranch ?: knownDefaultBranch?.takeIf { it.isNotBlank() } ?: ""
             if (branch.isBlank()) {
                 branch = "main"
                 try {
@@ -119,6 +192,9 @@ object SubFetcher {
                         if (item.optString("type") != "blob") continue
                         val path = item.optString("path", "")
                         if (path.isBlank()) continue
+                        if (treeSubpath != null && !path.startsWith("$treeSubpath/", ignoreCase = true) && !path.equals(treeSubpath, ignoreCase = true)) {
+                            continue
+                        }
                         val size = item.optLong("size", 0L)
                         if (size <= 20L || size > 2_000_000L) continue
                         if (!looksLikeSubFile(path)) continue
@@ -135,13 +211,14 @@ object SubFetcher {
                     "clash.yaml", "sub.yaml", "mihomo.yaml", "sing-box.json", "Eternity"
                 )
                 val targetBranch = branch.ifBlank { "main" }
+                val prefix = treeSubpath?.let { "$it/" }.orEmpty()
                 commonFiles.forEach { f ->
-                    subs.add("https://raw.githubusercontent.com/$user/$repo/$targetBranch/$f")
+                    subs.add("https://raw.githubusercontent.com/$user/$repo/$targetBranch/$prefix$f")
                 }
             }
 
             // Prioritize explicit sub/clash/mihomo/sing files first
-            subs.distinct().sortedBy { p ->
+            subs.distinctBy { canonicalDedupeKey(it) }.sortedBy { p ->
                 val depth = p.count { it == '/' }
                 val low = p.lowercase()
                 val bonus = when {

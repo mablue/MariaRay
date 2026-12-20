@@ -6,12 +6,12 @@ import com.mariaray.shared.util.MultiplatformUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.contentOrNull
@@ -32,6 +32,7 @@ import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.MulticastSocket
 import java.net.NetworkInterface
 import java.net.Proxy
 import java.net.ServerSocket
@@ -62,7 +63,7 @@ data class MeshRuntimeSnapshot(
 
 /**
  * Pure-JVM embedded Nostr (NIP-01) WebSocket Relay Server + Public/Custom Relay Sync +
- * Serverless UDP LAN Multicast Beacon (:4849). Runs identically on Windows, macOS, Linux, and Android.
+ * Serverless UDP LAN Multicast/Broadcast Beacon (:4849).
  */
 class JvmNostrMeshEngine(
     private val initialIdentity: () -> MeshIdentityRecord,
@@ -74,6 +75,7 @@ class JvmNostrMeshEngine(
             "wss://nos.lol",
             "wss://relay.damus.io",
             "wss://relay.primal.net",
+            "wss://relay.snort.social",
             "wss://offchain.pub",
             "wss://nostr.mom"
         )
@@ -84,13 +86,23 @@ class JvmNostrMeshEngine(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
     private val running = AtomicBoolean(false)
-    private val executor = Executors.newCachedThreadPool()
+    private val executor = Executors.newCachedThreadPool { r ->
+        Thread(r, "mr-mesh").apply { isDaemon = true }
+    }
     private val wsClients = CopyOnWriteArrayList<ClientSession>()
     private val storedEvents = ConcurrentHashMap<String, Pair<MeshEventRecord, String>>()
     private val activeSockets = ConcurrentHashMap<String, WebSocket>()
     private val relayStatusMap = ConcurrentHashMap<String, RelayStatusSnapshot>()
     private val discoveredPeers = ConcurrentHashMap<String, Long>()
     private val customRelays = ConcurrentHashMap.newKeySet<String>()
+    private val subscribedChannels = ConcurrentHashMap.newKeySet<String>()
+
+    // Shared OkHttp client prevents thread/connection pool leaks across reconnects
+    private val baseHttpClient = OkHttpClient.Builder()
+        .connectTimeout(7, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(25, TimeUnit.SECONDS)
+        .build()
 
     private var serverSocket: ServerSocket? = null
     private var beaconSocket: DatagramSocket? = null
@@ -104,18 +116,19 @@ class JvmNostrMeshEngine(
         val output: OutputStream
     ) {
         val subscriptions = ConcurrentHashMap<String, String>()
+
         @Synchronized
-        fun sendFrame(text: String): Boolean = runCatching {
-            val payload = text.toByteArray(Charsets.UTF_8)
+        fun sendRawFrame(opcode: Int, payload: ByteArray): Boolean = runCatching {
+            val finAndOpcode = (0x80 or (opcode and 0x0F)).toByte()
             val header = when {
-                payload.size < 126 -> byteArrayOf(0x81.toByte(), payload.size.toByte())
+                payload.size < 126 -> byteArrayOf(finAndOpcode, payload.size.toByte())
                 payload.size < 65536 -> byteArrayOf(
-                    0x81.toByte(), 126.toByte(),
+                    finAndOpcode, 126.toByte(),
                     ((payload.size ushr 8) and 0xFF).toByte(),
                     (payload.size and 0xFF).toByte()
                 )
                 else -> byteArrayOf(
-                    0x81.toByte(), 127.toByte(),
+                    finAndOpcode, 127.toByte(),
                     0, 0, 0, 0,
                     ((payload.size ushr 24) and 0xFF).toByte(),
                     ((payload.size ushr 16) and 0xFF).toByte(),
@@ -128,6 +141,8 @@ class JvmNostrMeshEngine(
             output.flush()
             true
         }.getOrDefault(false)
+
+        fun sendFrame(text: String): Boolean = sendRawFrame(0x01, text.toByteArray(Charsets.UTF_8))
     }
 
     fun setCustomRelays(relays: List<String>) {
@@ -135,12 +150,22 @@ class JvmNostrMeshEngine(
         customRelays.addAll(relays.map { it.trim() }.filter { it.startsWith("ws://") || it.startsWith("wss://") })
     }
 
+    fun setTrackedChannels(channelIds: List<String>) {
+        subscribedChannels.clear()
+        subscribedChannels.addAll(channelIds.map { it.trim() }.filter { it.isNotBlank() })
+        // Refresh REQ filters on currently open sockets so newly created private rooms sync immediately
+        val reqMsg = buildSubscriptionReqMessage()
+        activeSockets.values.forEach { ws ->
+            runCatching { ws.send(reqMsg) }
+        }
+    }
+
     fun startAndConnect(port: Int = 4848) {
         if (!running.getAndSet(true)) {
             startLocalRelayServer(port)
             startUdpBeacon()
         }
-        connectAllRelays()
+        connectAllRelays(forceRetryFailed = true)
     }
 
     fun publishSignedEvent(eventJson: String, record: MeshEventRecord) {
@@ -148,6 +173,16 @@ class JvmNostrMeshEngine(
         broadcastToLocalWs(eventJson)
         val msg = "[\"EVENT\",$eventJson]"
         activeSockets.values.forEach { ws -> runCatching { ws.send(msg) } }
+    }
+
+    private fun buildSubscriptionReqMessage(): String {
+        val since = (System.currentTimeMillis() / 1000L) - 86400L * 3
+        val tagsArray = buildJsonArray {
+            add(JsonPrimitive("mariaray-mesh"))
+            subscribedChannels.take(12).forEach { ch -> add(JsonPrimitive("mariaray-$ch")) }
+        }
+        val filter = "{\"kinds\":[1,42,43],\"#t\":$tagsArray,\"since\":$since,\"limit\":80}"
+        return "[\"REQ\",\"mr-sub\",$filter]"
     }
 
     private fun startLocalRelayServer(preferredPort: Int) {
@@ -211,8 +246,12 @@ class JvmNostrMeshEngine(
             socket.soTimeout = 0
 
             while (running.get() && !socket.isClosed) {
-                val text = readWsFrame(input) ?: break
-                handleNostrFrame(session, text)
+                val frame = readWsFrame(input) ?: break
+                when (frame.first) {
+                    0x09 -> session.sendRawFrame(0x0A, frame.second) // Reply Pong to Ping
+                    0x01 -> handleNostrFrame(session, String(frame.second, Charsets.UTF_8))
+                    0x08 -> break
+                }
             }
         } catch (_: Exception) {
         } finally {
@@ -222,6 +261,7 @@ class JvmNostrMeshEngine(
     }
 
     private fun handleNostrFrame(session: ClientSession, raw: String) {
+        if (raw.isBlank()) return
         val arr = runCatching { jsonParser.parseToJsonElement(raw).jsonArray }.getOrNull() ?: return
         if (arr.isEmpty()) return
         when (arr[0].jsonPrimitive.contentOrNull) {
@@ -260,9 +300,15 @@ class JvmNostrMeshEngine(
     private fun startUdpBeacon() {
         executor.execute {
             runCatching {
-                val sock = DatagramSocket(BEACON_PORT)
+                val sock = MulticastSocket(null).apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(BEACON_PORT))
+                    broadcast = true
+                    runCatching {
+                        joinGroup(InetAddress.getByName(BEACON_GROUP))
+                    }
+                }
                 beaconSocket = sock
-                sock.broadcast = true
                 val buf = ByteArray(1024)
                 val pkt = DatagramPacket(buf, buf.size)
                 while (running.get() && !sock.isClosed) {
@@ -276,7 +322,7 @@ class JvmNostrMeshEngine(
                         if (senderIp !in localIps) {
                             val peerUrl = "ws://$senderIp:$peerPort"
                             if (discoveredPeers.putIfAbsent(peerUrl, System.currentTimeMillis()) == null) {
-                                connectRelay(peerUrl, isCustom = true, proxy = null)
+                                connectRelay(peerUrl, isCustom = true, proxy = null, forceRetry = false)
                             } else {
                                 discoveredPeers[peerUrl] = System.currentTimeMillis()
                             }
@@ -287,41 +333,71 @@ class JvmNostrMeshEngine(
             }
         }
         executor.execute {
+            val multicastTarget = runCatching { InetAddress.getByName(BEACON_GROUP) }.getOrNull()
+            val globalBroadcast = runCatching { InetAddress.getByName("255.255.255.255") }.getOrNull()
             while (running.get()) {
                 runCatching {
                     val pubPrefix = initialIdentity().pubIdHex.take(12)
-                    val payload = "MRBEACON|$pubPrefix|$boundPort".toByteArray()
-                    val ds = DatagramSocket()
-                    ds.broadcast = true
-                    ds.send(DatagramPacket(payload, payload.size, InetAddress.getByName("255.255.255.255"), BEACON_PORT))
-                    ds.close()
+                    val payload = "MRBEACON|$pubPrefix|$boundPort".toByteArray(Charsets.UTF_8)
+                    DatagramSocket().use { ds ->
+                        ds.broadcast = true
+                        if (multicastTarget != null) {
+                            runCatching { ds.send(DatagramPacket(payload, payload.size, multicastTarget, BEACON_PORT)) }
+                        }
+                        if (globalBroadcast != null) {
+                            runCatching { ds.send(DatagramPacket(payload, payload.size, globalBroadcast, BEACON_PORT)) }
+                        }
+                        listBroadcastAddresses().forEach { bcast ->
+                            runCatching { ds.send(DatagramPacket(payload, payload.size, bcast, BEACON_PORT)) }
+                        }
+                    }
                 }
+                // Evict stale LAN peers older than 90s
+                val cutoff = System.currentTimeMillis() - 90_000L
+                val removed = discoveredPeers.entries.removeIf { it.value < cutoff }
+                if (removed) publishSnapshot()
                 runCatching { Thread.sleep(8_000L) }
             }
         }
     }
 
-    fun connectAllRelays() {
+    fun connectAllRelays(forceRetryFailed: Boolean = false) {
         scope.launch {
             val proxy = socksProxyProvider()
             val allRelays = (customRelays + discoveredPeers.keys + DEFAULT_PUBLIC_RELAYS).distinct()
             allRelays.forEach { url ->
-                connectRelay(url, isCustom = url in customRelays || url in discoveredPeers.keys, proxy = proxy)
+                connectRelay(
+                    url = url,
+                    isCustom = url in customRelays || url in discoveredPeers.keys,
+                    proxy = proxy,
+                    forceRetry = forceRetryFailed
+                )
             }
         }
     }
 
-    private fun connectRelay(url: String, isCustom: Boolean, proxy: Proxy?) {
-        if (activeSockets.containsKey(url)) return
-        relayStatusMap[url] = RelayStatusSnapshot(url, "CONNECTING", "Handshaking...", isCustom)
-        publishSnapshot("Connecting Mesh & Nostr...")
+    private fun isLocalOrLanUrl(url: String): Boolean {
+        val host = url.substringAfter("://").substringBefore('/').substringBefore(':').lowercase()
+        return host == "localhost" || host == "127.0.0.1" ||
+            host.startsWith("192.168.") || host.startsWith("10.") ||
+            Regex("""^172\.(1[6-9]|2\d|3[01])\.""").containsMatchIn(host) ||
+            host.endsWith(".local")
+    }
 
-        val client = OkHttpClient.Builder()
-            .connectTimeout(7, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS)
-            .pingInterval(25, TimeUnit.SECONDS)
-            .apply { if (proxy != null && !url.startsWith("ws://192.168.") && !url.startsWith("ws://10.")) proxy(proxy) }
-            .build()
+    private fun connectRelay(url: String, isCustom: Boolean, proxy: Proxy?, forceRetry: Boolean) {
+        val existingStatus = relayStatusMap[url]?.status
+        if (activeSockets.containsKey(url) && !(forceRetry && existingStatus != "CONNECTED")) return
+        if (forceRetry) {
+            activeSockets.remove(url)?.let { runCatching { it.cancel() } }
+        }
+        relayStatusMap[url] = RelayStatusSnapshot(url, "CONNECTING", "Handshaking...", isCustom)
+        publishSnapshot()
+
+        val client = if (proxy != null && !isLocalOrLanUrl(url)) {
+            baseHttpClient.newBuilder().proxy(proxy).build()
+        } else {
+            baseHttpClient
+        }
 
         val t0 = System.currentTimeMillis()
         val req = Request.Builder().url(url).build()
@@ -330,10 +406,8 @@ class JvmNostrMeshEngine(
                 activeSockets[url] = webSocket
                 val ms = System.currentTimeMillis() - t0
                 relayStatusMap[url] = RelayStatusSnapshot(url, "CONNECTED", "${ms}ms", isCustom)
-                val since = (System.currentTimeMillis() / 1000L) - 86400L * 3
-                val filter = "{\"kinds\":[1,42,43],\"#t\":[\"mariaray-mesh\"],\"since\":$since,\"limit\":80}"
-                webSocket.send("[\"REQ\",\"mr-sub\",$filter]")
-                publishSnapshot("Connected: ${activeSockets.size} relay(s)")
+                webSocket.send(buildSubscriptionReqMessage())
+                publishSnapshot()
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -348,15 +422,25 @@ class JvmNostrMeshEngine(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                activeSockets.remove(url)
-                relayStatusMap[url] = RelayStatusSnapshot(url, "ERROR", t.message?.take(48) ?: "Failed", isCustom)
-                publishSnapshot()
+                val removed = activeSockets.remove(url, webSocket)
+                if (removed || !activeSockets.containsKey(url)) {
+                    val codeInfo = response?.let { "HTTP ${it.code} " }.orEmpty()
+                    relayStatusMap[url] = RelayStatusSnapshot(
+                        url,
+                        "ERROR",
+                        (codeInfo + (t.message ?: "Failed")).take(54),
+                        isCustom
+                    )
+                    publishSnapshot()
+                }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                activeSockets.remove(url)
-                relayStatusMap[url] = RelayStatusSnapshot(url, "CLOSED", reason.take(36), isCustom)
-                publishSnapshot()
+                val removed = activeSockets.remove(url, webSocket)
+                if (removed || !activeSockets.containsKey(url)) {
+                    relayStatusMap[url] = RelayStatusSnapshot(url, "CLOSED", reason.take(36), isCustom)
+                    publishSnapshot()
+                }
             }
         })
         activeSockets.putIfAbsent(url, ws)
@@ -373,8 +457,8 @@ class JvmNostrMeshEngine(
         appendLine("Identity: alias=${id.alias} | npub=${Bech32Codec.encodeNpub(id.pubIdHex).take(18)}... | BIP-340=${if (ok) "OK" else "FAIL"}")
         appendLine("Local Relay: ws://127.0.0.1:$boundPort | running=${running.get()} | clients=${wsClients.size}")
         appendLine("Local IPs: ${listLocalIpv4Addresses().joinToString(", ")}")
-        appendLine("UDP LAN Peers: ${discoveredPeers.size}")
-        appendLine("Relays (${relayStatusMap.size}):")
+        appendLine("UDP LAN Peers: ${discoveredPeers.size} (group=$BEACON_GROUP:$BEACON_PORT)")
+        appendLine("Relays (${relayStatusMap.values.count { it.status == "CONNECTED" }}/${relayStatusMap.size} connected):")
         relayStatusMap.values.sortedBy { it.url }.forEach { r ->
             appendLine(" - ${r.url} [${r.status}] ${r.detail}")
         }
@@ -383,13 +467,20 @@ class JvmNostrMeshEngine(
     private fun publishSnapshot(customMsg: String? = null) {
         val urls = listLocalIpv4Addresses().map { "ws://$it:$boundPort" } + "ws://127.0.0.1:$boundPort"
         val connected = relayStatusMap.values.count { it.status == "CONNECTED" }
+        val connecting = relayStatusMap.values.count { it.status == "CONNECTING" }
+        val statusText = customMsg ?: when {
+            connected > 0 -> "Connected: $connected/${relayStatusMap.size} relay(s)"
+            connecting > 0 -> "Connecting Mesh & Nostr ($connecting)..."
+            running.get() -> "Local relay ready (:$boundPort)"
+            else -> "Offline"
+        }
         _state.value = MeshRuntimeSnapshot(
             isRunning = running.get(),
             port = boundPort,
             localUrls = urls.distinct(),
             connectedRelays = connected,
             peerCount = discoveredPeers.size,
-            syncStatus = customMsg ?: if (connected > 0) "Connected: $connected relay(s)" else "Local relay ready (:$boundPort)",
+            syncStatus = statusText,
             relayStatuses = relayStatusMap.values.sortedBy { it.url }
         )
     }
@@ -403,13 +494,21 @@ class JvmNostrMeshEngine(
             .distinct()
     }.getOrDefault(emptyList())
 
-    private fun readWsFrame(input: InputStream): String? {
+    private fun listBroadcastAddresses(): List<InetAddress> = runCatching {
+        NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { it.interfaceAddresses }
+            .mapNotNull { it.broadcast }
+            .distinct()
+    }.getOrDefault(emptyList())
+
+    private fun readWsFrame(input: InputStream): Pair<Int, ByteArray>? {
         val b1 = input.read()
         if (b1 < 0) return null
         val b2 = input.read()
         if (b2 < 0) return null
         val opcode = b1 and 0x0F
-        if (opcode == 0x08) return null
+        if (opcode == 0x08) return 0x08 to ByteArray(0)
         val masked = (b2 and 0x80) != 0
         var len = (b2 and 0x7F).toLong()
         if (len == 126L) len = ((input.read() shl 8) or input.read()).toLong()
@@ -417,7 +516,7 @@ class JvmNostrMeshEngine(
             len = 0L
             repeat(8) { len = (len shl 8) or (input.read().toLong() and 0xFFL) }
         }
-        if (len > 512 * 1024L) throw EOFException("Frame too large")
+        if (len < 0L || len > 512 * 1024L) throw EOFException("Invalid frame length")
         val mask = if (masked) ByteArray(4) { input.read().toByte() } else null
         val payload = ByteArray(len.toInt())
         var read = 0
@@ -429,7 +528,7 @@ class JvmNostrMeshEngine(
         if (mask != null) {
             for (i in payload.indices) payload[i] = (payload[i].toInt() xor mask[i % 4].toInt()).toByte()
         }
-        return if (opcode == 0x01) String(payload, Charsets.UTF_8) else ""
+        return opcode to payload
     }
 
     override fun close() {
@@ -439,5 +538,6 @@ class JvmNostrMeshEngine(
         activeSockets.values.forEach { runCatching { it.close(1000, "Shutdown") } }
         activeSockets.clear()
         runCatching { executor.shutdownNow() }
+        runCatching { scope.cancel() }
     }
 }

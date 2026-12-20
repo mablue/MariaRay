@@ -39,11 +39,17 @@ import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DesignServices
 import androidx.compose.material.icons.rounded.DeveloperMode
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.HeadsetMic
 import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -287,6 +293,14 @@ fun serviceIcon(service: SanctionedService): ImageVector = when (service) {
     SanctionedService.GITHUB -> Icons.Rounded.Code
     SanctionedService.X_TWITTER -> Icons.Rounded.AlternateEmail
     SanctionedService.SPOTIFY -> Icons.Rounded.MusicNote
+    SanctionedService.CLAUDE -> Icons.Rounded.AutoAwesome
+    SanctionedService.DOCKER_HUB -> Icons.Rounded.Code
+    SanctionedService.REDDIT -> Icons.Rounded.Forum
+    SanctionedService.DISCORD -> Icons.Rounded.HeadsetMic
+    SanctionedService.FIGMA -> Icons.Rounded.DesignServices
+    SanctionedService.CANVA -> Icons.Rounded.Palette
+    SanctionedService.NETFLIX -> Icons.Rounded.Movie
+    SanctionedService.CLOUDFLARE -> Icons.Rounded.Cloud
 }
 
 @OptIn(ExperimentalLayoutApi::class)

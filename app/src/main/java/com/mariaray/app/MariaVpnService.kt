@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.TrafficStats
@@ -11,6 +12,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.Process as AndroidProcess
+import android.service.quicksettings.TileService
 import androidx.core.app.NotificationCompat
 import com.mariaray.app.core.diagnostics.CrashAndLogStore
 import com.mariaray.app.core.engine.FastFilterEngine
@@ -183,16 +185,19 @@ class MariaVpnService : VpnService() {
         pipelineJob = scope.launch {
             try {
                 val prefs = UserPreferencesRepository(this@MariaVpnService).settings.first()
-                val verified = engine.runFullPipeline(prefs) { state ->
+                val verified = engine.runSmartFastConnectPipeline(prefs) { state ->
+                    val prevStage = _progress.value.stage
                     _progress.value = state
+                    if (state.stage != prevStage) notifyTileUpdate()
                     updateNotification("MariaRay • ${state.stage.label}", state.message)
                 }
 
                 if (verified.isEmpty()) {
                     _progress.value = _progress.value.copy(
                         stage = ConnectionStage.ERROR,
-                        message = "No reachable proxy passed verification."
+                        message = "No reachable proxy passed quick verification."
                     )
+                    notifyTileUpdate()
                     stopForegroundAndSelf()
                     return@launch
                 }
@@ -552,6 +557,7 @@ class MariaVpnService : VpnService() {
             message = "${finalCore.label} TUN • ${node.protocol} • ${node.pingMs}ms$speedSuffix"
         )
         updateNotification("MariaRay Connected", "${node.remark} • $dnaSummary")
+        notifyTileUpdate()
         startTrafficMonitor()
         return null
     }
@@ -734,7 +740,19 @@ class MariaVpnService : VpnService() {
         currentDna = null
         tearDownTunnelOnly()
         _progress.value = PipelineProgress(stage = ConnectionStage.IDLE, message = "Tap to auto-discover, filter & connect")
+        notifyTileUpdate()
         stopForegroundAndSelf()
+    }
+
+    private fun notifyTileUpdate() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            runCatching {
+                TileService.requestListeningState(
+                    this,
+                    ComponentName(this, MariaQuickTileService::class.java)
+                )
+            }
+        }
     }
 
     private fun stopForegroundAndSelf() {

@@ -66,6 +66,18 @@ class JvmDesktopCoreRunner(private val appDataDir: File) {
 
     @Volatile private var liveProcess: Process? = null
     @Volatile private var liveDesyncRelay: JvmAntiDpiDesyncRelay? = null
+    @Volatile var lastTunnelError: String = ""
+        private set
+    private val coreLogs = java.util.concurrent.ConcurrentLinkedDeque<String>()
+
+    fun getRecentCoreLogs(): List<String> = coreLogs.toList()
+
+    private fun appendCoreLog(line: String) {
+        val clean = line.trim()
+        if (clean.isEmpty()) return
+        coreLogs.addLast(clean.take(220))
+        while (coreLogs.size > 60) coreLogs.pollFirst()
+    }
 
     private fun exeExt(): String = if (PlatformSupport.kind == PlatformKind.WINDOWS) ".exe" else ""
 
@@ -79,7 +91,11 @@ class JvmDesktopCoreRunner(private val appDataDir: File) {
             candidates += File(File(resDir, "bin"), name)
         }
         candidates += File(File(System.getProperty("user.dir"), "bin"), name)
-        return candidates.firstOrNull { it.exists() && it.length() > 500_000L }
+        return candidates.firstOrNull { it.exists() && it.length() > 500_000L }?.also { f ->
+            if (PlatformSupport.kind != PlatformKind.WINDOWS && !f.canExecute()) {
+                runCatching { f.setExecutable(true, false) }
+            }
+        }
     }
 
     fun getCoreStatus(): DesktopCoreStatus {
@@ -214,9 +230,17 @@ class JvmDesktopCoreRunner(private val appDataDir: File) {
                     client.newCall(Request.Builder().url("https://speed.cloudflare.com/__down?bytes=200000").build())
                         .execute().use { resp ->
                             if (resp.isSuccessful) {
-                                val bytes = resp.body?.bytes()?.size ?: 0
+                                val bodyStream = resp.body?.byteStream() ?: return@use
+                                val buf = ByteArray(16 * 1024)
+                                var total = 0
+                                val maxBytes = 220_000
+                                while (total < maxBytes && (System.currentTimeMillis() - t0) < 4_500L) {
+                                    val n = bodyStream.read(buf, 0, minOf(buf.size, maxBytes - total))
+                                    if (n <= 0) break
+                                    total += n
+                                }
                                 val secs = ((System.currentTimeMillis() - t0).coerceAtLeast(40)) / 1000.0
-                                speedKbps = (bytes * 8.0) / 1000.0 / secs
+                                speedKbps = (total * 8.0) / 1000.0 / secs
                             }
                         }
                 }
@@ -271,15 +295,20 @@ class JvmDesktopCoreRunner(private val appDataDir: File) {
         }
         cfg.writeText(json)
 
-        val proc = launchCoreProcess(core, cfg) ?: run {
+        val proc = launchCoreProcess(core, cfg, logOutput = true) ?: run {
+            lastTunnelError = "Failed to launch ${core.label} binary"
             runCatching { relay?.close() }
             return false
         }
-        if (!waitLocalPort(localPort, 2500, proc)) {
+        if (!waitLocalPort(localPort, 2800, proc)) {
+            val tail = coreLogs.toList().takeLast(2).joinToString(" | ").ifBlank { "port :$localPort did not open" }
+            lastTunnelError = tail
             runCatching { proc.destroyForcibly() }
+            activeProcs.remove(proc)
             runCatching { relay?.close() }
             return false
         }
+        lastTunnelError = ""
         liveProcess = proc
         liveDesyncRelay = relay
         return true
@@ -345,16 +374,29 @@ class JvmDesktopCoreRunner(private val appDataDir: File) {
         }
     }
 
-    private fun launchCoreProcess(core: CoreType, cfgFile: File): Process? {
+    private fun launchCoreProcess(core: CoreType, cfgFile: File, logOutput: Boolean = false): Process? {
         val bin = if (core == CoreType.SING_BOX) findSingBoxBinary() else findXrayBinary()
         if (bin == null) return null
-        val cmd = if (core == CoreType.SING_BOX) {
-            listOf(bin.absolutePath, "run", "-c", cfgFile.absolutePath)
-        } else {
-            listOf(bin.absolutePath, "run", "-c", cfgFile.absolutePath)
-        }
+        val cmd = listOf(bin.absolutePath, "run", "-c", cfgFile.absolutePath)
         return runCatching {
-            ProcessBuilder(cmd).directory(workDir).redirectErrorStream(true).start().also { activeProcs.add(it) }
+            ProcessBuilder(cmd).directory(workDir).redirectErrorStream(true).start().also { proc ->
+                activeProcs.add(proc)
+                // Always drain merged stdout/stderr so the OS pipe buffer (~64KB) never blocks sing-box/xray
+                Thread({
+                    runCatching {
+                        proc.inputStream.bufferedReader().useLines { lines ->
+                            lines.forEach { line ->
+                                if (logOutput || line.contains("ERROR", true) || line.contains("FATAL", true)) {
+                                    appendCoreLog("[${core.label}] $line")
+                                }
+                            }
+                        }
+                    }
+                }, "mr-core-drain").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
         }.getOrNull()
     }
 

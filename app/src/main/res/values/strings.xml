@@ -10,4 +10,9 @@
     <string name="connected_label">Protected Tunnel Active</string>
     <string name="hint_input">Sub URL / base64 / configs (vless://, hy2://, tuic://, ...)</string>
     <string name="hint_search">Search query (blank = multi-source auto)</string>
+    <string name="quick_tile_label">MariaRay</string>
+    <string name="tile_tap_connect">Tap to connect</string>
+    <string name="tile_connecting">Connecting...</string>
+    <string name="tile_connected">Connected</string>
+    <string name="tile_retry">Tap to retry</string>
 </resources>

@@ -32,13 +32,38 @@ object SubscriptionContentParser {
 
     private val PLACEHOLDER_HOSTS = setOf(
         "example.com", "example.org", "example.net", "yourdomain.com", "your-domain.com",
-        "domain.com", "server.com", "yourserver.com", "your_server", "host", "ip", "server",
-        "address", "1.2.3.4", "127.0.0.1", "0.0.0.0", "localhost"
+        "domain.com", "mydomain.com", "server.com", "yourserver.com", "myserver.com",
+        "your_server", "your-server.com", "host", "ip", "server", "address", "hostname",
+        "1.2.3.4", "127.0.0.1", "0.0.0.0", "localhost", "test.com", "foo.com", "bar.com",
+        "demo.com", "sample.com", "mysite.com", "website.com", "xxx.com"
     )
 
     private val PLACEHOLDER_SECRETS = setOf(
         "your-uuid", "your_uuid", "uuid-here", "password-here", "your-password",
-        "changeme", "<uuid>", "<password>"
+        "your_password", "changeme", "<uuid>", "<password>", "xxxxxxxx-xxxx",
+        "11111111-1111-1111-1111-111111111111", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "12345678-1234-1234-1234-123456781234", "abcdef12-3456"
+    )
+
+    private val CODE_OR_DOC_MARKERS = listOf(
+        "```", "## ", "### ", "import ", "func ", "def ", "class ", "const ", "function ",
+        "return ", "public static", "curl -", "git clone", "npm install", "pip install",
+        "docker run", "how to configure", "tutorial", "documentation", "example config"
+    )
+
+    private val IGNORED_LINK_EXTS = listOf(
+        ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".bmp",
+        ".css", ".js", ".mjs", ".map", ".woff", ".woff2", ".ttf", ".eot",
+        ".mp4", ".mp3", ".webm", ".avi", ".pdf", ".zip", ".tar", ".gz", ".rar",
+        ".apk", ".exe", ".msi", ".dmg", ".deb", ".rpm"
+    )
+
+    private val IGNORED_LINK_HOSTS = setOf(
+        "facebook.com", "twitter.com", "x.com", "instagram.com", "youtube.com", "youtu.be",
+        "tiktok.com", "linkedin.com", "pinterest.com", "reddit.com", "wikipedia.org",
+        "fonts.googleapis.com", "fonts.gstatic.com", "cdnjs.cloudflare.com",
+        "cdn.jsdelivr.net", "googletagmanager.com", "google-analytics.com",
+        "w3.org", "schema.org", "apple.com", "play.google.com"
     )
 
     fun readResponseBounded(resp: Response, maxBytes: Int = DEFAULT_MAX_BODY_BYTES): String {
@@ -97,83 +122,276 @@ object SubscriptionContentParser {
             }
         }
 
-        // 3. Pure or Wrapped Base64 Subscription Check (may itself decode to URI list, Clash YAML, or Sing-Box JSON)
-        val normalizedText = if (isHtmlDoc) extractTextFromHtml(trimmed) else trimmed
+        // 3. Smart HTML Extraction (handles lists embedded in the middle of webpages)
+        val htmlBlocks = if (isHtmlDoc) extractStructuredHtmlBlocks(trimmed) else emptyList()
+        val normalizedText = if (isHtmlDoc) stripAndDecodeHtml(trimmed) else trimmed
+        val isDocNoise = !isTelegram && !explicitSingleImport && looksLikeMarkdownOrCodeNoise(normalizedText)
+
+        if (isHtmlDoc && htmlBlocks.isNotEmpty()) {
+            // 3a. Embedded Sing-Box JSON inside <pre>/<code>/<textarea>
+            val sbAgg = LinkedHashMap<String, ParsedProxy>()
+            for (block in htmlBlocks) {
+                val jsonCandidate = extractEmbeddedJsonObject(block, "\"outbounds\"") ?: continue
+                parseSingBoxJsonToProxies(jsonCandidate).forEach { sbAgg.putIfAbsent(it.fingerprint, it) }
+            }
+            val minStructReq = if (explicitSingleImport || isTelegram) 1 else 2
+            if (sbAgg.size >= minStructReq) {
+                return ClassifiedSubscription(
+                    kind = SubscriptionContentKind.SINGBOX_JSON,
+                    proxies = sbAgg.values.toList(),
+                    reason = "Embedded Sing-Box JSON (${sbAgg.size} nodes)"
+                )
+            }
+
+            // 3b. Embedded Clash / Mihomo YAML inside <pre>/<code>/<textarea>
+            val clashAgg = LinkedHashMap<String, ParsedProxy>()
+            for (block in htmlBlocks) {
+                if (!looksLikeClashYaml(block)) continue
+                parseClashYamlToProxies(block).forEach { clashAgg.putIfAbsent(it.fingerprint, it) }
+            }
+            if (clashAgg.size >= minStructReq) {
+                return ClassifiedSubscription(
+                    kind = SubscriptionContentKind.CLASH_YAML,
+                    proxies = clashAgg.values.toList(),
+                    reason = "Embedded Clash YAML (${clashAgg.size} nodes)"
+                )
+            }
+
+            // 3c. Embedded URI list or Base64 blob inside dedicated blocks (<textarea>/<pre>/<code>)
+            val blockMinReq = when {
+                explicitSingleImport || isTelegram -> 1
+                isDocNoise -> 4
+                else -> 3
+            }
+            val bestBlockProxies = LinkedHashMap<String, ParsedProxy>()
+            for (block in htmlBlocks) {
+                val direct = parseFilteredProxiesWithStats(block)
+                if (direct.valid.size >= blockMinReq && direct.placeholderRatio <= 0.5) {
+                    direct.valid.forEach { bestBlockProxies.putIfAbsent(it.fingerprint, it) }
+                }
+            }
+            if (bestBlockProxies.size >= blockMinReq) {
+                return ClassifiedSubscription(
+                    kind = SubscriptionContentKind.URI_LIST,
+                    proxies = bestBlockProxies.values.toList(),
+                    reason = "Embedded web list (${bestBlockProxies.size} nodes)"
+                )
+            }
+        }
+
+        // 4. Pure or Wrapped Base64 Subscription Check (handles multi-line wrapped Base64 in webpages too)
         if (!trimmed.contains("://") || isHtmlDoc) {
-            val b64Candidate = if (!isHtmlDoc) trimmed else extractLongestBase64Token(normalizedText)
-            if (!b64Candidate.isNullOrBlank()) {
-                val decoded = UnifiedConfigParser.decodeB64(b64Candidate)
-                if (!decoded.isNullOrBlank()) {
-                    if (decoded.trimStart().startsWith("{")) {
-                        val nestedSb = parseSingBoxJsonToProxies(decoded)
-                        if (nestedSb.isNotEmpty()) {
-                            return ClassifiedSubscription(
-                                SubscriptionContentKind.SINGBOX_JSON,
-                                nestedSb,
-                                "Base64 Sing-Box JSON (${nestedSb.size} nodes)"
-                            )
-                        }
-                    }
-                    if (looksLikeClashYaml(decoded)) {
-                        val nestedClash = parseClashYamlToProxies(decoded)
-                        if (nestedClash.isNotEmpty()) {
-                            return ClassifiedSubscription(
-                                SubscriptionContentKind.CLASH_YAML,
-                                nestedClash,
-                                "Base64 Clash YAML (${nestedClash.size} nodes)"
-                            )
-                        }
-                    }
-                    val uris = filterGenuineUris(UnifiedConfigParser.extractAllUris(decoded))
-                    val parsed = uris.mapNotNull { UnifiedConfigParser.parse(it) }.distinctBy { it.fingerprint }
-                    val minReq = if (explicitSingleImport || isTelegram || !isHtmlDoc) 1 else 2
-                    if (parsed.size >= minReq) {
+            val b64Candidates = if (!isHtmlDoc) {
+                listOf(trimmed)
+            } else {
+                extractBase64Candidates(htmlBlocks, normalizedText)
+            }
+            val minB64Req = when {
+                explicitSingleImport || isTelegram || !isHtmlDoc -> 1
+                isDocNoise -> 3
+                else -> 2
+            }
+            for (b64Candidate in b64Candidates) {
+                val decoded = UnifiedConfigParser.decodeB64(b64Candidate) ?: continue
+                if (decoded.length < 16 || !isMostlyPrintableText(decoded)) continue
+                val decTrim = decoded.trimStart()
+                if (decTrim.startsWith("{")) {
+                    val nestedSb = parseSingBoxJsonToProxies(decTrim)
+                    if (nestedSb.size >= minB64Req) {
                         return ClassifiedSubscription(
-                            SubscriptionContentKind.BASE64_SUB,
-                            parsed,
-                            "Base64 subscription (${parsed.size} nodes)"
+                            SubscriptionContentKind.SINGBOX_JSON,
+                            nestedSb,
+                            "Base64 Sing-Box JSON (${nestedSb.size} nodes)"
                         )
                     }
+                }
+                if (looksLikeClashYaml(decTrim)) {
+                    val nestedClash = parseClashYamlToProxies(decTrim)
+                    if (nestedClash.size >= minB64Req) {
+                        return ClassifiedSubscription(
+                            SubscriptionContentKind.CLASH_YAML,
+                            nestedClash,
+                            "Base64 Clash YAML (${nestedClash.size} nodes)"
+                        )
+                    }
+                }
+                val stats = parseFilteredProxiesWithStats(decoded)
+                if (stats.valid.size >= minB64Req && stats.placeholderRatio <= 0.5) {
+                    return ClassifiedSubscription(
+                        SubscriptionContentKind.BASE64_SUB,
+                        stats.valid,
+                        "Base64 subscription (${stats.valid.size} nodes)"
+                    )
                 }
             }
         }
 
-        // 4. Multi-line or inline Base64 + Plain URI List Check
-        val extractedUris = filterGenuineUris(UnifiedConfigParser.extractAllUris(normalizedText))
-        val parsedList = extractedUris.mapNotNull { UnifiedConfigParser.parse(it) }.distinctBy { it.fingerprint }
+        // 5. Multi-line or inline Base64 + Plain URI List Check across full text
+        val combinedText = if (isHtmlDoc && htmlBlocks.isNotEmpty()) {
+            htmlBlocks.joinToString("\n") + "\n" + normalizedText
+        } else {
+            normalizedText
+        }
+        val stats = parseFilteredProxiesWithStats(combinedText)
 
-        if (parsedList.isEmpty()) {
+        if (stats.valid.isEmpty()) {
             return ClassifiedSubscription(
                 SubscriptionContentKind.NON_SUBSCRIPTION_NOISE,
                 emptyList(),
-                if (isHtmlDoc) "HTML page with no valid configs" else "No valid proxy configs"
+                if (isHtmlDoc) "Webpage with no valid configs" else "No valid proxy configs"
             )
         }
 
-        // Guard against blog/documentation/README pages that only explain protocols with 1 example URI
-        if (!explicitSingleImport && !isTelegram && parsedList.size < 2 &&
-            (isHtmlDoc || looksLikeMarkdownOrCodeNoise(normalizedText))
-        ) {
-            return ClassifiedSubscription(
-                SubscriptionContentKind.NON_SUBSCRIPTION_NOISE,
-                emptyList(),
-                "Documentation/code page contains only ${parsedList.size} example link"
-            )
+        // Smart anti-snippet guard: reject webpages/docs/articles that only have 1-3 test/example links
+        if (!explicitSingleImport && !isTelegram) {
+            val minBodyReq = when {
+                isHtmlDoc && isDocNoise -> 5
+                isHtmlDoc -> 4
+                isDocNoise -> 3
+                else -> 1
+            }
+            if (stats.valid.size < minBodyReq) {
+                return ClassifiedSubscription(
+                    SubscriptionContentKind.NON_SUBSCRIPTION_NOISE,
+                    emptyList(),
+                    "Skipped snippet/article (only ${stats.valid.size} valid config(s), need ≥$minBodyReq)"
+                )
+            }
+            if (stats.valid.size < 6 && stats.placeholderRatio > 0.45) {
+                return ClassifiedSubscription(
+                    SubscriptionContentKind.NON_SUBSCRIPTION_NOISE,
+                    emptyList(),
+                    "Skipped example/template page (${stats.placeholderCount} placeholder URI(s))"
+                )
+            }
+            // If non-Telegram webpage has huge prose relative to only 4-5 scattered URIs, check clustering
+            if (isHtmlDoc && stats.valid.size in 4..5 && normalizedText.length > 40_000 && !hasClusteredUriBlock(normalizedText)) {
+                return ClassifiedSubscription(
+                    SubscriptionContentKind.NON_SUBSCRIPTION_NOISE,
+                    emptyList(),
+                    "Skipped large webpage with only ${stats.valid.size} scattered config(s)"
+                )
+            }
         }
 
         return ClassifiedSubscription(
             kind = SubscriptionContentKind.URI_LIST,
-            proxies = parsedList,
-            reason = "URI list (${parsedList.size} nodes)"
+            proxies = stats.valid,
+            reason = if (isHtmlDoc) "Web page list (${stats.valid.size} nodes)" else "URI list (${stats.valid.size} nodes)"
         )
     }
 
+    /**
+     * Discovers likely subscription/raw/paste links embedded in an HTML webpage.
+     * Used when a hub page doesn't contain the proxy list directly inline.
+     */
+    fun extractEmbeddedSubLinks(html: String, baseUrl: String = "", maxLinks: Int = 6): List<String> {
+        if (html.isBlank()) return emptyList()
+        val cleaned = stripNoiseTags(html)
+        val decoded = decodeHtmlEntities(cleaned)
+        val baseHost = baseUrl.substringAfter("://", "").substringBefore('/').lowercase()
+        val urlRegex = Regex("""https?://[^\s"'<>)\]`\\]+""", RegexOption.IGNORE_CASE)
+        val found = LinkedHashMap<String, Int>()
+
+        urlRegex.findAll(decoded).forEach { m ->
+            val raw = m.value.trimEnd('.', ',', ';', ':', ')', ']', '}')
+            if (raw.length < 18 || raw.length > 320) return@forEach
+            val low = raw.lowercase()
+            val host = low.substringAfter("://").substringBefore('/').substringBefore(':')
+            if (host.isBlank() || host in IGNORED_LINK_HOSTS || IGNORED_LINK_EXTS.any { low.substringBefore('?').endsWith(it) }) {
+                return@forEach
+            }
+            val score = scoreCandidateSubLink(low, host, baseHost)
+            if (score > 0) {
+                val prev = found[raw] ?: 0
+                if (score > prev) found[raw] = score
+            }
+        }
+
+        return found.entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+            .take(maxLinks)
+    }
+
+    private fun scoreCandidateSubLink(lowUrl: String, host: String, baseHost: String): Int {
+        val path = lowUrl.substringAfter("://").substringAfter('/', "")
+        return when {
+            host == "raw.githubusercontent.com" -> 100
+            host == "gist.githubusercontent.com" -> 95
+            host == "pastebin.com" && path.startsWith("raw/") -> 92
+            (host == "rentry.co" || host == "rentry.org") && path.contains("/raw") -> 90
+            host == "github.com" && (path.contains("/blob/") || path.contains("/raw/")) -> 88
+            host == "gist.github.com" -> 84
+            host == "dpaste.org" || host == "paste.ee" || host == "ix.io" -> 75
+            (host.endsWith(".workers.dev") || host.endsWith(".pages.dev")) &&
+                (path.contains("sub") || path.contains("vless") || path.contains("vmess") ||
+                    path.contains("trojan") || path.contains("clash") || path.contains("sing") ||
+                    lowUrl.contains("token=") || lowUrl.contains("uuid=") || lowUrl.contains("b64")) -> 86
+            path.contains("sub") || path.contains("clash") || path.contains("mihomo") ||
+                path.contains("sing-box") || path.contains("singbox") || path.contains("v2ray") ||
+                path.contains("vless") || path.contains("vmess") || path.contains("trojan") ||
+                path.contains("nodes") || path.contains("proxies") -> {
+                if (path.endsWith(".txt") || path.endsWith(".yaml") || path.endsWith(".yml") ||
+                    path.endsWith(".json") || path.endsWith(".conf") || path.endsWith(".sub") ||
+                    lowUrl.contains("token=") || lowUrl.contains("/sub") || lowUrl.contains("raw")
+                ) 80 else if (host == baseHost) 45 else 30
+            }
+            else -> 0
+        }
+    }
+
+    private data class ParseStats(
+        val valid: List<ParsedProxy>,
+        val placeholderCount: Int
+    ) {
+        val total: Int get() = valid.size + placeholderCount
+        val placeholderRatio: Double get() = if (total == 0) 0.0 else placeholderCount.toDouble() / total
+    }
+
+    private fun parseFilteredProxiesWithStats(text: String): ParseStats {
+        val rawUris = UnifiedConfigParser.extractAllUris(text)
+        val valid = LinkedHashMap<String, ParsedProxy>()
+        var placeholders = 0
+        for (uri in rawUris) {
+            val parsed = UnifiedConfigParser.parse(uri) ?: continue
+            if (isPlaceholderProxy(parsed, uri)) {
+                placeholders++
+            } else {
+                valid.putIfAbsent(parsed.fingerprint, parsed)
+            }
+        }
+        return ParseStats(valid.values.toList(), placeholders)
+    }
+
+    private fun hasClusteredUriBlock(text: String): Boolean {
+        val lines = text.lines()
+        var cluster = 0
+        var emptyStreak = 0
+        for (line in lines) {
+            val t = line.trim()
+            if (t.isEmpty()) {
+                emptyStreak++
+                if (emptyStreak > 2) cluster = 0
+                continue
+            }
+            emptyStreak = 0
+            if (Regex("""(?:vless|vmess|trojan|ss|ssr|hy2|hysteria2|tuic|wg|wireguard)://""", RegexOption.IGNORE_CASE).containsMatchIn(t)) {
+                cluster++
+                if (cluster >= 3) return true
+            } else if (t.length > 120) {
+                cluster = 0
+            }
+        }
+        return false
+    }
+
     private fun looksLikeMarkdownOrCodeNoise(text: String): Boolean {
-        val sample = text.take(4096)
+        val sample = text.take(8192).lowercase()
         val lines = sample.lines()
-        if (lines.size <= 2) return false
-        val codeOrDocMarkers = listOf("```", "## ", "### ", "import ", "func ", "def ", "class ", "const ", "function ")
-        return codeOrDocMarkers.any { sample.contains(it) }
+        if (lines.size <= 3) return false
+        val hits = CODE_OR_DOC_MARKERS.count { sample.contains(it.lowercase()) }
+        return hits >= 2 || (hits >= 1 && sample.contains("```"))
     }
 
     fun isGenuineProxyUri(uri: String): Boolean {
@@ -191,51 +409,141 @@ object SubscriptionContentParser {
         val h = parsed.host.trim().lowercase()
         if (h.isBlank() || (!h.contains('.') && !h.contains(':'))) return true
         if (h in PLACEHOLDER_HOSTS) return true
-        if (h.endsWith(".example") || h.endsWith(".invalid") || h.endsWith(".localhost") || h.endsWith(".local")) return true
-        if (h.contains('<') || h.contains('>') || h.contains('{') || h.contains('}') || h.contains('*')) return true
+        if (h.endsWith(".example") || h.endsWith(".invalid") || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".test")) return true
+        if (h.contains('<') || h.contains('>') || h.contains('{') || h.contains('}') || h.contains('*') || h.contains('$')) return true
+        if (h.startsWith("10.") || h.startsWith("192.168.") || h.startsWith("127.") || h.startsWith("0.")) return true
+        if (h.startsWith("192.0.2.") || h.startsWith("198.51.100.") || h.startsWith("203.0.113.")) return true
+        if (Regex("""^172\.(?:1[6-9]|2\d|3[0-1])\.""").containsMatchIn(h)) return true
         val lowerUri = rawUri.lowercase()
         if (PLACEHOLDER_SECRETS.any { lowerUri.contains(it) }) return true
-        if (lowerUri.contains("00000000-0000-0000-0000-000000000000") && (h.endsWith(".com") && h.contains("example"))) {
+        if (Regex("""^(?:vless|vmess|trojan|hy2|hysteria2|tuic)://(?:uuid|user|password|pass|token|secret|key|auth|123456)@""").containsMatchIn(lowerUri)) {
             return true
         }
         return false
     }
 
     private fun looksLikeHtmlDocument(text: String): Boolean {
-        val head = text.take(600).lowercase()
-        return head.contains("<!doctype html") || head.contains("<html") || head.contains("<head>") || head.contains("<body")
+        val head = text.trimStart('\uFEFF', ' ', '\t', '\r', '\n').take(2048).lowercase()
+        return head.contains("<!doctype html") || head.contains("<html") || head.contains("<head") ||
+            head.contains("<body") || (head.contains("<div") && head.contains("</div")) ||
+            (head.contains("<pre") && head.contains("</pre")) ||
+            (head.contains("<textarea") && head.contains("</textarea"))
     }
 
-    private fun extractTextFromHtml(html: String): String {
-        val blocks = StringBuilder()
-        val codeRegex = Regex("""<(?:pre|code|textarea|div[^>]*tgme_widget_message_text[^>]*)>(.*?)</(?:pre|code|textarea|div)>""",
+    private fun stripNoiseTags(html: String): String = html
+        .replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "\n")
+        .replace(Regex("<script\\b[^>]*>.*?</script>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "\n")
+        .replace(Regex("<style\\b[^>]*>.*?</style>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "\n")
+        .replace(Regex("<noscript\\b[^>]*>.*?</noscript>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "\n")
+        .replace(Regex("<svg\\b[^>]*>.*?</svg>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "\n")
+
+    private fun decodeHtmlEntities(input: String): String {
+        var out = input
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&nbsp;", " ")
+        out = Regex("&#x([0-9a-fA-F]{1,4});").replace(out) { m ->
+            val code = m.groupValues[1].toIntOrNull(16)
+            if (code != null && code in 9..126) code.toChar().toString() else m.value
+        }
+        out = Regex("&#(\\d{1,3});").replace(out) { m ->
+            val code = m.groupValues[1].toIntOrNull()
+            if (code != null && code in 9..126) code.toChar().toString() else m.value
+        }
+        return out
+    }
+
+    private fun extractStructuredHtmlBlocks(html: String): List<String> {
+        val cleaned = stripNoiseTags(html)
+        val blocks = mutableListOf<String>()
+        val tagRegex = Regex(
+            """<(textarea|pre|code)\b[^>]*>(.*?)</\1>""",
             setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
         )
-        codeRegex.findAll(html).forEach { m ->
-            val clean = m.groupValues[1]
+        tagRegex.findAll(cleaned).forEach { m ->
+            val inner = m.groupValues[2]
                 .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
-                .replace(Regex("<[^>]+>"), " ")
-                .replace("&amp;", "&")
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-            blocks.append(clean).append('\n')
+                .replace(Regex("</?(?:p|div|li|tr)\\b[^>]*>", RegexOption.IGNORE_CASE), "\n")
+                .replace(Regex("<[^>]+>"), "")
+            val decoded = decodeHtmlEntities(inner).trim()
+            if (decoded.length >= 24) blocks.add(decoded)
         }
-        val stripped = html
-            .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
-            .replace(Regex("<[^>]+>"), "\n")
-            .replace("&amp;", "&")
-        return blocks.append('\n').append(stripped).toString()
+        // Also extract Telegram message bubbles cleanly without stopping at inner tags
+        if (cleaned.contains("tgme_widget_message_text")) {
+            cleaned.split("tgme_widget_message_text").drop(1).forEach { chunk ->
+                val content = chunk.substringAfter('>', "").substringBefore("</div>")
+                    .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+                    .replace(Regex("<[^>]+>"), " ")
+                val decoded = decodeHtmlEntities(content).trim()
+                if (decoded.length >= 20) blocks.add(decoded)
+            }
+        }
+        return blocks
     }
 
-    private fun extractLongestBase64Token(text: String): String? {
-        return text.lines()
-            .map { it.trim() }
-            .filter { line ->
-                line.length >= 40 && !line.contains(' ') && !line.contains("://") &&
-                    line.all { c -> c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || c in "+/=-_" }
+    private fun stripAndDecodeHtml(html: String): String {
+        val cleaned = stripNoiseTags(html)
+            .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("</?(?:p|div|li|tr|h[1-6]|pre|code|textarea|blockquote|section|article)\\b[^>]*>", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("<[^>]+>"), " ")
+        return decodeHtmlEntities(cleaned)
+    }
+
+    private fun extractEmbeddedJsonObject(text: String, requiredMarker: String): String? {
+        if (!text.contains(requiredMarker)) return null
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return text.substring(start, end + 1)
+    }
+
+    private fun extractBase64Candidates(blocks: List<String>, fullText: String): List<String> {
+        val candidates = mutableListOf<String>()
+        val lineAllowed: (String) -> Boolean = { line ->
+            line.length >= 24 && !line.contains(' ') && !line.contains("://") &&
+                !line.startsWith("data:") &&
+                line.all { c -> c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || c in "+/=-_" }
+        }
+        // 1. Inside dedicated blocks, join wrapped base64 lines into one blob
+        for (block in blocks) {
+            val trimmed = block.trim()
+            val collapsed = trimmed.replace(Regex("\\s+"), "")
+            if (collapsed.length >= 48 && !trimmed.contains("://") && !collapsed.startsWith("data:") &&
+                collapsed.all { c -> c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || c in "+/=-_" }
+            ) {
+                candidates.add(collapsed)
+            } else {
+                block.lines().map { it.trim() }.filter(lineAllowed).forEach { candidates.add(it) }
             }
-            .maxByOrNull { it.length }
+        }
+        // 2. Fallback: scan full page for long standalone Base64 tokens & wrapped runs
+        val lines = fullText.lines().map { it.trim() }
+        val runBuf = StringBuilder()
+        for (line in lines) {
+            if (line.length >= 40 && !line.contains(' ') && !line.contains("://") &&
+                !line.startsWith("data:") &&
+                line.all { c -> c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || c in "+/=-_" }
+            ) {
+                runBuf.append(line)
+                if (line.length >= 60) candidates.add(line)
+            } else {
+                if (runBuf.length >= 80) candidates.add(runBuf.toString())
+                runBuf.clear()
+            }
+        }
+        if (runBuf.length >= 80) candidates.add(runBuf.toString())
+        return candidates.distinct().sortedByDescending { it.length }.take(6)
+    }
+
+    private fun isMostlyPrintableText(text: String): Boolean {
+        val sample = text.take(400)
+        if (sample.isEmpty()) return false
+        val printable = sample.count { it == '\n' || it == '\r' || it == '\t' || it.code in 32..126 || it.code >= 160 }
+        return printable.toDouble() / sample.length >= 0.85
     }
 
     private fun looksLikeClashYaml(text: String): Boolean {

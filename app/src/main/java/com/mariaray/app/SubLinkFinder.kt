@@ -69,20 +69,144 @@ object SubLinkFinder {
         "iran v2ray free configs"
     )
 
+    private val SITE_OPERATOR_REGEX = Regex("""\bsite:[^\s]+""", RegexOption.IGNORE_CASE)
+
+    private val BEGINNER_TERM_MAP = mapOf(
+        "ایران" to "iran",
+        "ایرانی" to "iran",
+        "همراه" to "iran mci",
+        "ایرانسل" to "iran irancell",
+        "رایگان" to "free",
+        "مجانی" to "free",
+        "کانفیگ" to "v2ray config",
+        "کانفینگ" to "v2ray config",
+        "فیلترشکن" to "v2ray vless",
+        "فیلتر" to "v2ray",
+        "وی پی ان" to "vpn vless",
+        "وی‌پی‌ان" to "vpn vless",
+        "پروکسی" to "proxy vless",
+        "کلش" to "clash mihomo",
+        "ویتوری" to "v2ray",
+        "ویلس" to "vless",
+        "ویمس" to "vmess",
+        "تروجان" to "trojan",
+        "سینگ باکس" to "sing-box",
+        "سینگ‌باکس" to "sing-box",
+        "ورکر" to "workers.dev",
+        "کلادفلر" to "cloudflare",
+        "آلمان" to "germany",
+        "المان" to "germany",
+        "هلند" to "netherlands",
+        "ترکیه" to "turkey",
+        "آمریکا" to "usa",
+        "امریکا" to "usa",
+        "فنلاند" to "finland",
+        "انگلیس" to "uk",
+        "کانادا" to "canada",
+        "ژاپن" to "japan",
+        "سنگاپور" to "singapore",
+        "فرانسه" to "france",
+        "روسیه" to "russia",
+        "سرعت" to "fast",
+        "جدید" to "updated",
+        "ساب" to "sub",
+        "اشتراک" to "subscription",
+        "cf" to "cloudflare",
+        "worker" to "workers.dev",
+        "ir" to "iran",
+        "de" to "germany",
+        "nl" to "netherlands",
+        "tr" to "turkey",
+        "us" to "usa",
+        "uk" to "united kingdom",
+        "fi" to "finland",
+        "fr" to "france",
+        "v2" to "v2ray",
+        "sb" to "sing-box"
+    )
+
     private val defaultDdgQueries = listOf(
         "site:raw.githubusercontent.com vmess vless trojan",
         "site:raw.githubusercontent.com proxies server type vmess vless",
         "site:gist.githubusercontent.com vless vmess",
-        "site:github.com clash mihomo proxies yaml vless"
+        "site:github.com clash mihomo proxies yaml vless",
+        "site:workers.dev vless sub",
+        "site:pages.dev vless OR clash sub",
+        "\"vless://\" \"vmess://\" free config"
     )
 
-    suspend fun search(customQuery: String, httpClient: OkHttpClient? = null): List<SubLinkResult> = coroutineScope {
+    private fun expandBeginnerQuery(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        if (SITE_OPERATOR_REGEX.containsMatchIn(trimmed)) return trimmed
+        val lowered = trimmed.lowercase()
+        // Phrase match first
+        for ((k, v) in BEGINNER_TERM_MAP) {
+            if (k.contains(' ') && lowered.contains(k)) {
+                return lowered.replace(k, v).trim()
+            }
+        }
+        return trimmed.split(Regex("\\s+")).joinToString(" ") { tok ->
+            BEGINNER_TERM_MAP[tok.lowercase()] ?: tok
+        }.trim()
+    }
+
+    private fun interleaveBySource(candidates: List<SubLinkResult>, maxCount: Int): List<SubLinkResult> {
+        val buckets = linkedMapOf(
+            "regex" to ArrayDeque<SubLinkResult>(),
+            "raw" to ArrayDeque<SubLinkResult>(),
+            "workers" to ArrayDeque<SubLinkResult>(),
+            "web" to ArrayDeque<SubLinkResult>(),
+            "gh" to ArrayDeque<SubLinkResult>(),
+            "tg" to ArrayDeque<SubLinkResult>()
+        )
+        for (c in candidates) {
+            val low = c.url.lowercase()
+            val host = low.substringAfter("://").substringBefore('/')
+            when {
+                c.source == "regex" || c.source == "gh-code" -> buckets["regex"]!!.addLast(c)
+                host == "t.me" || host.endsWith(".t.me") -> buckets["tg"]!!.addLast(c)
+                host.endsWith(".workers.dev") || host.endsWith(".pages.dev") -> buckets["workers"]!!.addLast(c)
+                host == "raw.githubusercontent.com" || host == "gist.githubusercontent.com" ||
+                    (host == "pastebin.com" && low.contains("/raw/")) ||
+                    ((host == "rentry.co" || host == "rentry.org") && low.contains("/raw")) -> buckets["raw"]!!.addLast(c)
+                host == "github.com" -> buckets["gh"]!!.addLast(c)
+                else -> buckets["web"]!!.addLast(c)
+            }
+        }
+        val out = mutableListOf<SubLinkResult>()
+        var progressed = true
+        while (out.size < maxCount && progressed) {
+            progressed = false
+            for (q in buckets.values) {
+                if (q.isNotEmpty() && out.size < maxCount) {
+                    out.add(q.removeFirst())
+                    progressed = true
+                }
+            }
+        }
+        return out
+    }
+
+    suspend fun search(
+        customQuery: String,
+        httpClient: OkHttpClient? = null,
+        githubToken: String = ""
+    ): List<SubLinkResult> = coroutineScope {
         val c = httpClient ?: defaultClient
-        val qTrim = customQuery.trim()
+        val rawTrim = customQuery.trim()
+        val qTrim = expandBeginnerQuery(rawTrim)
         val hasProxyKeyword = PROXY_TOPIC_KEYWORDS.any { qTrim.contains(it, ignoreCase = true) }
 
+        val hasSiteOperator = SITE_OPERATOR_REGEX.containsMatchIn(qTrim)
+        val siteTargets = SITE_OPERATOR_REGEX.findAll(qTrim).map { it.value.substringAfter(':').lowercase() }.toList()
+        val targetsNonGithubSite = hasSiteOperator && siteTargets.none { it.contains("github") }
+        val ghCleanQuery = qTrim.replace(SITE_OPERATOR_REGEX, "").trim()
+
         val ghQueries = when {
+            targetsNonGithubSite -> emptyList()
             qTrim.isBlank() -> defaultGithubQueries.take(4)
+            hasSiteOperator -> if (ghCleanQuery.isBlank()) defaultGithubQueries.take(2) else listOf(ghCleanQuery)
             hasProxyKeyword -> listOf(qTrim, "$qTrim subscription")
             else -> listOf(
                 "$qTrim v2ray OR vless OR vmess OR trojan OR clash",
@@ -90,34 +214,74 @@ object SubLinkFinder {
             )
         }
         val ddgQueries = when {
-            qTrim.isBlank() -> defaultDdgQueries.take(3)
+            qTrim.isBlank() -> listOf(
+                "site:raw.githubusercontent.com \"security=reality\" OR \"encryption=none\"",
+                "site:raw.githubusercontent.com intext:\"proxies:\" intext:\"server:\"",
+                "site:gist.githubusercontent.com vless vmess",
+                "site:workers.dev (\"vless\" OR \"sub\" OR \"clash\") -tutorial -guide",
+                "site:pages.dev (\"vless\" OR \"sub\" OR \"clash\") -tutorial -guide",
+                "\"vless://\" \"encryption=none\" -tutorial -guide -docs"
+            )
+            hasSiteOperator -> buildList {
+                add(qTrim)
+                if (!qTrim.contains("sub", ignoreCase = true)) {
+                    add("$qTrim (sub OR \"security=reality\" OR \"proxies:\")")
+                }
+                if (!hasProxyKeyword) {
+                    add("$qTrim (vless OR vmess OR clash)")
+                }
+            }.distinct()
             hasProxyKeyword -> listOf(
-                "site:raw.githubusercontent.com $qTrim",
-                "site:github.com $qTrim"
+                "site:raw.githubusercontent.com $qTrim (\"security=reality\" OR \"encryption=none\" OR \"proxies:\")",
+                "site:gist.githubusercontent.com $qTrim",
+                "site:workers.dev $qTrim -tutorial -guide",
+                "site:pages.dev $qTrim -tutorial -guide",
+                "inurl:sub $qTrim (\"vless://\" OR \"vmess://\" OR \"proxies:\") -tutorial"
             )
             else -> listOf(
-                "site:raw.githubusercontent.com $qTrim vless OR vmess OR clash",
-                "site:github.com $qTrim v2ray OR clash subscription"
+                "site:raw.githubusercontent.com $qTrim (\"vless://\" OR \"vmess://\" OR \"proxies:\")",
+                "site:gist.githubusercontent.com $qTrim vless OR vmess",
+                "site:workers.dev $qTrim (vless OR sub) -tutorial -guide",
+                "site:pages.dev $qTrim (vless OR clash) -tutorial -guide",
+                "\"vless://\" \"encryption=none\" $qTrim -tutorial -guide"
             )
+        }
+
+        val regexPatterns = if (targetsNonGithubSite) emptyList() else buildRegexPatterns(ghCleanQuery)
+        val grepDeferred = regexPatterns.map { pat ->
+            async(Dispatchers.IO) { searchGrepAppRegex(pat, c) }
+        }
+        val ghCodeDeferred = if (!targetsNonGithubSite && githubToken.isNotBlank()) {
+            val codeQ = buildGithubCodeQueries(ghCleanQuery)
+            codeQ.map { q -> async(Dispatchers.IO) { searchGithubCode(q, githubToken, c) } }
+        } else {
+            emptyList()
         }
 
         val ghDeferred = ghQueries.mapIndexed { idx, q ->
             async(Dispatchers.IO) {
-                searchGithub(q, c, sort = if (idx == 0) "stars" else "updated", page = 1, perPage = 12)
+                searchGithub(q, c, sort = if (idx == 0) "stars" else "updated", page = 1, perPage = 10)
             }
         }
         val ddgDeferred = ddgQueries.map { async(Dispatchers.IO) { searchDDG(it, c) } }
 
-        val rawCandidates = filterNoiseResults(
-            ghDeferred.awaitAll().flatten() + ddgDeferred.awaitAll().flatten()
-        ).distinctBy { it.url }
+        val regexHits = grepDeferred.awaitAll().flatten() + ghCodeDeferred.awaitAll().flatten()
+        val webAndGhHits = ddgDeferred.awaitAll().flatten() + ghDeferred.awaitAll().flatten()
 
-        val verified = verifyCandidatesByContent(rawCandidates.take(18), c)
-            .distinctBy { it.url }
+        val dedupedPool = filterNoiseResults(
+            (regexHits + webAndGhHits)
+                .map { it.copy(url = SubFetcher.normalizeToFetchableUrl(it.url)) }
+        ).distinctBy { SubFetcher.canonicalDedupeKey(it.url) }
+
+        // Interleave across regex/raw/workers.dev/pages.dev/websites/GitHub so no single source dominates
+        val balancedCandidates = interleaveBySource(dedupedPool, maxCount = 26)
+
+        val verified = verifyCandidatesByContent(balancedCandidates, c)
             .sortedWith(
                 compareByDescending<SubLinkResult> { it.verifiedCount }
                     .thenByDescending { it.stars }
             )
+            .distinctBy { SubFetcher.canonicalDedupeKey(it.url) }
 
         CrashAndLogStore.recordSearch(
             "ALL",
@@ -125,7 +289,7 @@ object SubLinkFinder {
             "COMPLETE",
             verified.size,
             0L,
-            "candidates=${rawCandidates.size}, verified=${verified.size}"
+            "regex=${regexHits.size}, pool=${dedupedPool.size}, tried=${balancedCandidates.size}, verified=${verified.size}"
         )
         verified
     }
@@ -142,7 +306,8 @@ object SubLinkFinder {
         val c = httpClient ?: defaultClient
         val pickedGh = randomTopicPool.shuffled().take(4)
         val sorts = listOf("updated", "stars")
-        val ddgPool = defaultDdgQueries.shuffled().take(2)
+        val ddgPool = (listOf("site:workers.dev vless sub", "site:pages.dev vless OR clash sub") +
+            defaultDdgQueries.shuffled().take(2)).distinct()
 
         val ghJobs = pickedGh.mapIndexed { idx, q ->
             val sort = sorts[(idx + Random.nextInt(2)) % sorts.size]
@@ -155,13 +320,16 @@ object SubLinkFinder {
 
         val allGh = ghJobs.awaitAll().flatten()
         val allDdg = ddgJobs.awaitAll().flatten()
-        val candidates = filterNoiseResults(allGh + allDdg)
-            .distinctBy { it.url }
+        val dedupedPool = filterNoiseResults(
+            (allDdg + allGh).map { it.copy(url = SubFetcher.normalizeToFetchableUrl(it.url)) }
+        )
+            .distinctBy { SubFetcher.canonicalDedupeKey(it.url) }
             .shuffled()
-            .take(18)
+        val candidates = interleaveBySource(dedupedPool, maxCount = 22)
 
         val verified = verifyCandidatesByContent(candidates, c)
-            .distinctBy { it.url }
+            .sortedByDescending { it.verifiedCount }
+            .distinctBy { SubFetcher.canonicalDedupeKey(it.url) }
             .take(targetCount)
 
         CrashAndLogStore.recordSearch(
@@ -279,7 +447,7 @@ object SubLinkFinder {
             )
         }
 
-        // Direct URL / Gist / DDG link check
+        // Direct URL / Gist / Website check (including embedded lists & embedded sub links on regular webpages)
         val body = fetchRawText(cleanUrl, client)
         if (body.isBlank()) return null
         val classified = SubscriptionContentParser.classifyAndParse(
@@ -287,14 +455,49 @@ object SubLinkFinder {
             sourceHint = "WEB",
             explicitSingleImport = false
         )
-        if (!classified.isGenuineSubscription) return null
+        if (classified.isGenuineSubscription) {
+            return cand.copy(
+                url = cleanUrl,
+                description = "Verified ${classified.reason}",
+                verifiedCount = classified.proxies.size,
+                contentKind = classified.kind.name
+            )
+        }
 
-        return cand.copy(
-            url = cleanUrl,
-            description = "Verified ${classified.reason}",
-            verifiedCount = classified.proxies.size,
-            contentKind = classified.kind.name
-        )
+        // Hub-page fallback: extract embedded raw/sub links from the middle of the website and verify them
+        val embeddedLinks = SubscriptionContentParser.extractEmbeddedSubLinks(body, cleanUrl, maxLinks = 4)
+            .map { SubFetcher.normalizeToFetchableUrl(it) }
+            .distinctBy { SubFetcher.canonicalDedupeKey(it) }
+        var bestEmbUrl: String? = null
+        var bestEmbCount = 0
+        var bestEmbKind = ""
+        var bestEmbReason = ""
+        for (emb in embeddedLinks) {
+            val subBody = fetchRawText(emb, client)
+            if (subBody.isBlank()) continue
+            val embClass = SubscriptionContentParser.classifyAndParse(
+                rawBody = subBody,
+                sourceHint = if (emb.contains("github")) "GITHUB" else "WEB",
+                explicitSingleImport = false
+            )
+            if (embClass.isGenuineSubscription && embClass.proxies.size > bestEmbCount) {
+                bestEmbCount = embClass.proxies.size
+                bestEmbUrl = emb
+                bestEmbKind = embClass.kind.name
+                bestEmbReason = embClass.reason
+                if (bestEmbCount >= 25) break
+            }
+        }
+        if (bestEmbUrl != null && bestEmbCount > 0) {
+            return cand.copy(
+                url = bestEmbUrl,
+                title = "${cand.title} (${bestEmbUrl.substringAfterLast('/').take(24)})",
+                description = "Via webpage • Verified $bestEmbReason",
+                verifiedCount = bestEmbCount,
+                contentKind = bestEmbKind
+            )
+        }
+        return null
     }
 
     private fun fetchRawText(url: String, client: OkHttpClient): String {
@@ -323,6 +526,144 @@ object SubLinkFinder {
                 return@filter false
             }
             true
+        }
+    }
+
+    private fun buildRegexPatterns(cleanQuery: String): List<String> {
+        val low = cleanQuery.lowercase()
+        val extra = low.split(Regex("\\s+")).firstOrNull { it.length in 3..18 && it.all { c -> c.isLetterOrDigit() || c == '-' } }
+        return buildList {
+            if (low.contains("clash") || low.contains("mihomo")) {
+                add("""type:\s*(vless|vmess|trojan|hysteria2)\s*\n.*server:""")
+            } else if (low.contains("sing")) {
+                add(""""server_port"\s*:\s*[0-9]{2,5}.*"uuid"""")
+            } else {
+                add("""(vless|trojan)://[0-9a-f-]{8,}.*@[^/\s]+:[0-9]{2,5}""")
+                add("""vmess://eyJ[A-Za-z0-9+/=]{20,}""")
+            }
+            if (extra != null && extra !in setOf("vless", "vmess", "trojan", "clash", "mihomo", "v2ray", "free", "sub", "config")) {
+                add("""(vless|vmess|trojan)://.*$extra""")
+            }
+        }.distinct().take(2)
+    }
+
+    private fun buildGithubCodeQueries(cleanQuery: String): List<String> {
+        val extra = cleanQuery.trim()
+        return if (extra.isBlank()) {
+            listOf(
+                "\"vless://\" \"security=reality\" extension:txt",
+                "\"proxies:\" \"type: vless\" extension:yaml"
+            )
+        } else {
+            listOf(
+                "\"vless://\" $extra extension:txt",
+                "\"proxies:\" \"server:\" $extra extension:yaml"
+            )
+        }
+    }
+
+    private fun isConfigLikeFilePath(path: String): Boolean {
+        val low = path.lowercase()
+        val file = low.substringAfterLast('/')
+        if (low.startsWith(".") || low.contains("/.") || file.startsWith("readme") || file.startsWith("license")) return false
+        val badExts = listOf(
+            ".md", ".py", ".go", ".rs", ".js", ".ts", ".tsx", ".jsx", ".kt", ".java",
+            ".c", ".cpp", ".h", ".cs", ".php", ".rb", ".sh", ".ps1", ".html", ".htm", ".xml", ".svg", ".png"
+        )
+        if (badExts.any { file.endsWith(it) }) return false
+        val ext = file.substringAfterLast('.', "")
+        return ext in setOf("txt", "yaml", "yml", "json", "conf", "sub", "list") || !file.contains('.')
+    }
+
+    private fun searchGrepAppRegex(regexPattern: String, c: OkHttpClient): List<SubLinkResult> {
+        val t0 = System.currentTimeMillis()
+        val q = URLEncoder.encode(regexPattern, "UTF-8")
+        val url = "https://grep.app/api/search?q=$q&regexp=true"
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .header("User-Agent", "MariaRay")
+            .build()
+        return try {
+            c.newCall(req).execute().use { resp ->
+                val elapsed = System.currentTimeMillis() - t0
+                if (!resp.isSuccessful) {
+                    CrashAndLogStore.recordSearch("grep.app", regexPattern.take(48), "HTTP_${resp.code}", 0, elapsed)
+                    return emptyList()
+                }
+                val body = SubscriptionContentParser.readResponseBounded(resp, 512 * 1024)
+                val hits = JSONObject(body).optJSONObject("hits")?.optJSONArray("hits") ?: return emptyList()
+                val out = mutableListOf<SubLinkResult>()
+                for (i in 0 until hits.length()) {
+                    val h = hits.optJSONObject(i) ?: continue
+                    val repo = h.optJSONObject("repo")?.optString("raw", "").orEmpty()
+                    val branch = h.optJSONObject("branch")?.optString("raw", "main").orEmpty().ifBlank { "main" }
+                    val path = h.optJSONObject("path")?.optString("raw", "").orEmpty()
+                    if (repo.isBlank() || path.isBlank() || !isConfigLikeFilePath(path)) continue
+                    val rawUrl = "https://raw.githubusercontent.com/$repo/$branch/$path"
+                    out.add(
+                        SubLinkResult(
+                            url = rawUrl,
+                            title = "$repo (${path.substringAfterLast('/').take(24)})",
+                            source = "regex",
+                            description = "Regex match via grep.app",
+                            defaultBranch = branch
+                        )
+                    )
+                }
+                val deduped = out.distinctBy { SubFetcher.canonicalDedupeKey(it.url) }.take(8)
+                CrashAndLogStore.recordSearch("grep.app", regexPattern.take(48), "OK", deduped.size, elapsed)
+                deduped
+            }
+        } catch (e: Exception) {
+            CrashAndLogStore.recordSearch("grep.app", regexPattern.take(48), "ERR", 0, System.currentTimeMillis() - t0, e.message.orEmpty())
+            emptyList()
+        }
+    }
+
+    private fun searchGithubCode(query: String, token: String, c: OkHttpClient): List<SubLinkResult> {
+        val t0 = System.currentTimeMillis()
+        val q = URLEncoder.encode(query, "UTF-8")
+        val url = "https://api.github.com/search/code?q=$q&sort=indexed&order=desc&per_page=12"
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/vnd.github+json")
+            .header("Authorization", "Bearer ${token.trim()}")
+            .header("User-Agent", "MariaRay")
+            .build()
+        return try {
+            c.newCall(req).execute().use { resp ->
+                val elapsed = System.currentTimeMillis() - t0
+                if (!resp.isSuccessful) {
+                    CrashAndLogStore.recordSearch("GH-Code", query.take(48), "HTTP_${resp.code}", 0, elapsed)
+                    return emptyList()
+                }
+                val body = SubscriptionContentParser.readResponseBounded(resp, 512 * 1024)
+                val items = JSONObject(body).optJSONArray("items") ?: return emptyList()
+                val out = mutableListOf<SubLinkResult>()
+                for (i in 0 until items.length()) {
+                    val o = items.optJSONObject(i) ?: continue
+                    val htmlUrl = o.optString("html_url", "")
+                    val path = o.optString("path", "")
+                    val repo = o.optJSONObject("repository")?.optString("full_name", "").orEmpty()
+                    if (htmlUrl.isBlank() || !isConfigLikeFilePath(path)) continue
+                    val rawUrl = SubFetcher.normalizeToFetchableUrl(htmlUrl)
+                    out.add(
+                        SubLinkResult(
+                            url = rawUrl,
+                            title = "${repo.ifBlank { "github" }} (${path.substringAfterLast('/').take(24)})",
+                            source = "gh-code",
+                            description = "GitHub Code Search match"
+                        )
+                    )
+                }
+                val deduped = out.distinctBy { SubFetcher.canonicalDedupeKey(it.url) }.take(8)
+                CrashAndLogStore.recordSearch("GH-Code", query.take(48), "OK", deduped.size, elapsed)
+                deduped
+            }
+        } catch (e: Exception) {
+            CrashAndLogStore.recordSearch("GH-Code", query.take(48), "ERR", 0, System.currentTimeMillis() - t0, e.message.orEmpty())
+            emptyList()
         }
     }
 
