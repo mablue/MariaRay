@@ -82,9 +82,9 @@ object MariaRayIosBridge {
     ): String? {
         val mode = runCatching { RoutingMode.valueOf(routingModeName) }.getOrDefault(RoutingMode.SMART_BYPASS)
         return UnifiedConfigParser.toSingBoxConfig(
-            uri = rawUri,
+            link = rawUri,
             socksPort = socksPort,
-            utlsFingerprint = utlsFingerprint,
+            defaultFingerprint = utlsFingerprint,
             routingMode = mode,
             mixedMode = true
         )
@@ -98,9 +98,9 @@ object MariaRayIosBridge {
     ): String? {
         val mode = runCatching { RoutingMode.valueOf(routingModeName) }.getOrDefault(RoutingMode.SMART_BYPASS)
         return UnifiedConfigParser.toXrayConfig(
-            uri = rawUri,
+            link = rawUri,
             socksPort = socksPort,
-            utlsFingerprint = utlsFingerprint,
+            defaultFingerprint = utlsFingerprint,
             routingMode = mode,
             httpPort = socksPort + 1
         )

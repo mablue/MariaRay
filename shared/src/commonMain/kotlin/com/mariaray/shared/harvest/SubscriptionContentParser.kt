@@ -114,7 +114,9 @@ object SubscriptionContentParser {
             val sbAgg = LinkedHashMap<String, ParsedProxy>()
             for (block in htmlBlocks) {
                 val jsonCandidate = extractEmbeddedJsonObject(block, "\"outbounds\"") ?: continue
-                parseSingBoxJsonToProxies(jsonCandidate).forEach { sbAgg.putIfAbsent(it.fingerprint, it) }
+                parseSingBoxJsonToProxies(jsonCandidate).forEach {
+                    if (!sbAgg.containsKey(it.fingerprint)) sbAgg[it.fingerprint] = it
+                }
             }
             val minStructReq = if (explicitSingleImport || isTelegram) 1 else 2
             if (sbAgg.size >= minStructReq) {
@@ -128,7 +130,9 @@ object SubscriptionContentParser {
             val clashAgg = LinkedHashMap<String, ParsedProxy>()
             for (block in htmlBlocks) {
                 if (!looksLikeClashYaml(block)) continue
-                parseClashYamlToProxies(block).forEach { clashAgg.putIfAbsent(it.fingerprint, it) }
+                parseClashYamlToProxies(block).forEach {
+                    if (!clashAgg.containsKey(it.fingerprint)) clashAgg[it.fingerprint] = it
+                }
             }
             if (clashAgg.size >= minStructReq) {
                 return ClassifiedSubscription(
@@ -147,7 +151,9 @@ object SubscriptionContentParser {
             for (block in htmlBlocks) {
                 val direct = parseFilteredProxiesWithStats(block)
                 if (direct.valid.size >= blockMinReq && direct.placeholderRatio <= 0.5) {
-                    direct.valid.forEach { bestBlockProxies.putIfAbsent(it.fingerprint, it) }
+                    direct.valid.forEach {
+                        if (!bestBlockProxies.containsKey(it.fingerprint)) bestBlockProxies[it.fingerprint] = it
+                    }
                 }
             }
             if (bestBlockProxies.size >= blockMinReq) {
@@ -320,7 +326,7 @@ object SubscriptionContentParser {
         for (uri in rawUris) {
             val parsed = UnifiedConfigParser.parse(uri) ?: continue
             if (isPlaceholderProxy(parsed, uri)) placeholders++
-            else valid.putIfAbsent(parsed.fingerprint, parsed)
+            else if (!valid.containsKey(parsed.fingerprint)) valid[parsed.fingerprint] = parsed
         }
         return ParseStats(valid.values.toList(), placeholders)
     }
