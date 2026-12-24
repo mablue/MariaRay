@@ -2,9 +2,11 @@ package com.mariaray.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.service.quicksettings.TileService
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -89,22 +91,45 @@ private data class NavTab<T : Any>(
 )
 
 class MainActivity : ComponentActivity() {
+    private var openProxiesRequest by mutableStateOf(0L)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(MariaColors.ObsidianBg.toArgb()),
             navigationBarStyle = SystemBarStyle.dark(MariaColors.SurfaceNavy.toArgb())
         )
+        if (savedInstanceState == null && isTilePreferencesIntent(intent)) {
+            openProxiesRequest++
+        }
         setContent {
             MariaRayTheme {
-                MariaRayApp()
+                MariaRayApp(
+                    openProxiesRequest = openProxiesRequest,
+                    onConsumeOpenProxies = { openProxiesRequest = 0L }
+                )
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (isTilePreferencesIntent(intent)) {
+            openProxiesRequest++
+        }
+    }
+
+    private fun isTilePreferencesIntent(intent: Intent?): Boolean =
+        intent?.action == TileService.ACTION_QS_TILE_PREFERENCES
 }
 
 @Composable
-fun MariaRayApp(vm: MariaViewModel = viewModel()) {
+fun MariaRayApp(
+    vm: MariaViewModel = viewModel(),
+    openProxiesRequest: Long = 0L,
+    onConsumeOpenProxies: () -> Unit = {}
+) {
     val context = LocalContext.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -208,6 +233,13 @@ fun MariaRayApp(vm: MariaViewModel = viewModel()) {
             popUpTo(HomeRoute) { saveState = true }
             launchSingleTop = true
             restoreState = true
+        }
+    }
+
+    LaunchedEffect(openProxiesRequest) {
+        if (openProxiesRequest > 0L) {
+            navigateTab(ProxiesRoute)
+            onConsumeOpenProxies()
         }
     }
 
