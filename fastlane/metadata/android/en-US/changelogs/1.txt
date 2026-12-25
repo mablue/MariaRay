@@ -1,1 +1,0 @@
-Global 6-language Access Pass wizard with instant Lightning/NIP-57 Zap support, unique-amount matching (no TxHash required), and F-Droid metadata.

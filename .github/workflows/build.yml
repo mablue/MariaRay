@@ -1,4 +1,4 @@
-name: Build GitHub & F-Droid Release APKs
+name: Build GitHub Release APKs
 
 on:
   push:
@@ -247,7 +247,7 @@ jobs:
               app/build/intermediates/apk/release
           }
 
-          echo "=== 1) Split ABI Release APKs (smaller downloads for GitHub / IzzyOnDroid / F-Droid) ==="
+          echo "=== 1) Split ABI Release APKs (smaller downloads for GitHub Releases) ==="
           clean_apk_pkg_state
           gradle :app:assembleRelease -PsplitApks=true "${GRADLE_CI_FLAGS[@]}"
           shopt -s nullglob
@@ -283,7 +283,7 @@ jobs:
           tag_name: latest-apk
           name: "MariaRay v${{ steps.build_pkg.outputs.ver }} (${{ steps.build_pkg.outputs.sha }})"
           body: |
-            Signed release APKs for GitHub Releases, IzzyOnDroid & F-Droid (v${{ steps.build_pkg.outputs.ver }} / ${{ steps.build_pkg.outputs.sha }}):
+            Signed release APKs for GitHub Releases (v${{ steps.build_pkg.outputs.ver }} / ${{ steps.build_pkg.outputs.sha }}):
             - `mariaray-*-arm64-v8a.apk` (Modern Android phones — recommended)
             - `mariaray-*-armeabi-v7a.apk` (Older 32-bit Android phones)
             - `mariaray-*-x86_64.apk` (Emulators / Chromebooks)

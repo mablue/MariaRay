@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.QrCode2
@@ -86,9 +87,11 @@ import com.mariaray.app.core.access.PassActionResult
 import com.mariaray.app.core.access.PlanQuote
 import com.mariaray.app.core.access.PurchaseOrder
 import com.mariaray.app.core.access.WalletOption
+import com.mariaray.app.ui.components.DonateWalletsSection
 import com.mariaray.app.ui.components.LiveRateBar
 import com.mariaray.app.ui.components.OrderHistoryList
 import com.mariaray.app.ui.components.QrCodeDialog
+import com.mariaray.app.ui.components.donationCopyFor
 import com.mariaray.app.ui.i18n.AccessWizardCopy
 import com.mariaray.app.ui.i18n.S
 import com.mariaray.app.ui.i18n.accessWizardCopyFor
@@ -122,7 +125,8 @@ fun AccessPassWizardScreen(
     val copy = remember(str.languageCode) { accessWizardCopyFor(str.languageCode) }
     val scope = rememberCoroutineScope()
 
-    // 0 = Upgrade Wizard (3 calm steps), 1 = Free Days / Invite
+    val donateCopy = remember(str.languageCode) { donationCopyFor(str.languageCode) }
+    // 0 = Upgrade Wizard (3 calm steps), 1 = Free Days / Invite, 2 = Donate
     var modeTab by remember { mutableIntStateOf(0) }
     // Wizard step inside modeTab == 0: 0 = Choose Plan, 1 = Pay, 2 = Confirm & Activate
     var wizardStep by remember { mutableIntStateOf(0) }
@@ -231,15 +235,15 @@ fun AccessPassWizardScreen(
 
             Spacer(Modifier.height(8.dp))
 
-            // Simple 2-mode switcher: Upgrade (Wizard) | Free Days (Invite)
+            // 3-mode switcher: Upgrade (Wizard) | Free Days (Invite) | Donate
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 FilterChip(
                     selected = modeTab == 0,
                     onClick = { modeTab = 0 },
-                    label = { Text(copy.tabPlans, maxLines = 1) },
+                    label = { Text(copy.tabPlans, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = {
                         Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, modifier = Modifier.size(16.dp))
                     },
@@ -255,7 +259,7 @@ fun AccessPassWizardScreen(
                 FilterChip(
                     selected = modeTab == 1,
                     onClick = { modeTab = 1 },
-                    label = { Text(str.passTabInvite, maxLines = 1) },
+                    label = { Text(str.passTabInvite, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = {
                         Icon(Icons.Rounded.CardGiftcard, contentDescription = null, modifier = Modifier.size(16.dp))
                     },
@@ -267,6 +271,22 @@ fun AccessPassWizardScreen(
                     modifier = Modifier
                         .weight(1f)
                         .testTag("wizard_mode_invite")
+                )
+                FilterChip(
+                    selected = modeTab == 2,
+                    onClick = { modeTab = 2 },
+                    label = { Text(donateCopy.tabLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Favorite, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MariaColors.KeywordRose.copy(alpha = 0.22f),
+                        selectedLabelColor = MariaColors.KeywordRose,
+                        selectedLeadingIconColor = MariaColors.KeywordRose
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("wizard_mode_donate")
                 )
             }
 
@@ -480,7 +500,7 @@ fun AccessPassWizardScreen(
                         }
                     }
                 }
-            } else {
+            } else if (modeTab == 1) {
                 // Free Days / Invite mode
                 Column(
                     modifier = Modifier
@@ -499,6 +519,23 @@ fun AccessPassWizardScreen(
                         onCopyText = onCopyText,
                         onRedeemInvite = { inviteResult = onRedeemInvite(friendCodeInput) },
                         copy = copy
+                    )
+                }
+            } else {
+                // Voluntary Donation wallets (reads active addresses directly from assets/wallets.txt)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    DonateWalletsSection(
+                        wallets = snapshot.wallets,
+                        languageCode = str.languageCode,
+                        onCopyText = onCopyText,
+                        onShowQr = { title, addr -> qrWalletAddress = title to addr }
                     )
                 }
             }
