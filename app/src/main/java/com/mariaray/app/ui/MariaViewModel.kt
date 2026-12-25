@@ -211,7 +211,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val staleEpodonios = "https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/All_Configs_Sub.txt"
             db.sourceDao().delete(staleEpodonios)
-            // Start clean/empty with zero hardcoded default sources; load local Fuzzy Circle memory only (no network)
+            // Load local Fuzzy Circle memory only (no idle network traffic); verified GitHub raw bootstrap feeds engage automatically on first Connect
             FuzzyCircleEngine.ensureLoaded(app)
             AccessPassManager.ensureLoaded(app)
             val currentPrefs = prefs.settings.first()

@@ -230,11 +230,24 @@ class FastFilterEngine(private val context: Context) {
 
         if (cancelled) throw CancellationException("Stopped by user")
 
-        // --- TIER 2: Ranked Sources with Early Focus on First Working Feed ---
+        // --- TIER 2: Ranked Sources + Verified GitHub Raw Bootstrap (Fast First-Tap Connect) ---
         val enabledSources = db.sourceDao().getEnabled()
-        if (enabledSources.isNotEmpty()) {
-            val probePlan = SourceRankStore.buildSmartProbeOrder(context, enabledSources, maxSources = 6)
-            val waves = probePlan.chunked(2)
+        val seenKeys = enabledSources.map { it.url.trim().lowercase() }.toSet()
+        val bootstrapFallback = MultiSourceHarvester.DEFAULT_CURATED_SOURCES
+            .filterNot { it.url.trim().lowercase() in seenKeys }
+        val tier2Pool = if (enabledSources.isNotEmpty()) {
+            SourceRankStore.buildSmartProbeOrder(context, enabledSources, maxSources = 5) +
+                bootstrapFallback.take(6)
+        } else {
+            // Fresh install: start directly with compact, pre-filtered GitHub raw feeds
+            // instead of skipping straight to slow web search!
+            MultiSourceHarvester.FAST_BOOTSTRAP_SOURCES.take(6) +
+                MultiSourceHarvester.DEFAULT_CURATED_SOURCES.drop(MultiSourceHarvester.FAST_BOOTSTRAP_SOURCES.size).take(3)
+        }
+
+        if (tier2Pool.isNotEmpty()) {
+            val probePlan = tier2Pool.take(9)
+            val waves = probePlan.chunked(3)
             for ((waveIdx, wave) in waves.withIndex()) {
                 if (cancelled) throw CancellationException("Stopped by user")
                 onProgress(
@@ -242,7 +255,11 @@ class FastFilterEngine(private val context: Context) {
                         stage = ConnectionStage.HARVESTING,
                         current = waveIdx + 1,
                         total = waves.size,
-                        message = "Probing top-ranked feeds (${wave.joinToString(" • ") { it.title.take(18) }})...",
+                        message = if (enabledSources.isEmpty()) {
+                            "Loading GitHub raw feeds (${wave.joinToString(" • ") { it.title.take(16) }})..."
+                        } else {
+                            "Probing top feeds (${wave.joinToString(" • ") { it.title.take(16) }})..."
+                        },
                         stageStats = stats
                     )
                 )
@@ -255,7 +272,7 @@ class FastFilterEngine(private val context: Context) {
                                 sourceType = src.sourceType,
                                 context = context,
                                 utlsFingerprint = settings.utlsFingerprint,
-                                timeoutMs = 7_500L
+                                timeoutMs = 8_000L
                             )
                             src to list
                         }
@@ -287,13 +304,13 @@ class FastFilterEngine(private val context: Context) {
                                 remark = item.parsed.remark
                             )
                         }
-                        .take(12)
+                        .take(18)
                     onProgress(
                         PipelineProgress(
                             stage = ConnectionStage.STAGE_HTTP,
                             current = 0,
                             total = sample.size,
-                            message = "5-ring testing ${sample.size} from ${src.title.take(24)}...",
+                            message = "Testing ${sample.size} from ${src.title.take(24)} (${allConfigs.size} nodes)...",
                             stageStats = stats.copy(harvested = stats.harvested + allConfigs.size)
                         )
                     )
@@ -302,23 +319,23 @@ class FastFilterEngine(private val context: Context) {
                         settings = settings,
                         caps = caps,
                         probeDesync = probeDesync,
-                        tcpTimeoutMs = 1200,
-                        maxTcpAlive = 7,
+                        tcpTimeoutMs = 1300,
+                        maxTcpAlive = 9,
                         targetVerified = 2
                     )
                     if (firstWinners.isNotEmpty()) {
                         // Feed is alive! Do one tiny extra focus sample from the SAME feed if we only got 1 winner
                         val extraWinners = if (firstWinners.size < 2 && allConfigs.size > sample.size) {
                             val usedFps = sample.map { it.parsed.fingerprint }.toSet()
-                            val extraSample = allConfigs.filterNot { it.parsed.fingerprint in usedFps }.shuffled().take(8)
+                            val extraSample = allConfigs.filterNot { it.parsed.fingerprint in usedFps }.shuffled().take(10)
                             if (extraSample.isNotEmpty()) {
                                 probeSampleQuickly(
                                     candidates = extraSample,
                                     settings = settings,
                                     caps = caps,
                                     probeDesync = probeDesync,
-                                    tcpTimeoutMs = 1100,
-                                    maxTcpAlive = 4,
+                                    tcpTimeoutMs = 1200,
+                                    maxTcpAlive = 5,
                                     targetVerified = 1
                                 )
                             } else emptyList()
@@ -352,6 +369,18 @@ class FastFilterEngine(private val context: Context) {
                             avgLatencyMs = avgPing,
                             sanctionedPassed = avgSanc
                         )
+                        // Remember winning bootstrap/curated feed in DB so next connect hits it directly
+                        runCatching {
+                            db.sourceDao().upsertAll(
+                                listOf(
+                                    src.copy(
+                                        enabled = true,
+                                        lastCount = allConfigs.size,
+                                        lastUpdatedAt = now
+                                    )
+                                )
+                            )
+                        }
                         val leadNode = finalized.firstOrNull()
                         val leadTransport = leadNode?.let { UnifiedConfigParser.parse(it.rawUri)?.transport }.orEmpty()
                         finalized.forEach { node ->
@@ -371,9 +400,8 @@ class FastFilterEngine(private val context: Context) {
                         if (leadNode == null) {
                             FuzzyCircleEngine.recordSourceSignal(context, src.url, verifiedCount = finalized.size, avgLatencyMs = avgPing, sanctionedPassed = avgSanc, transport = leadTransport)
                         }
-                        // Opportunistically cache a few extra raw candidates from the winning feed without blocking
                         upsertChunked(finalized)
-                        CrashAndLogStore.recordEvent("FAST_CONNECT", "Tier 2 ranked feed hit (${src.title}): ${finalized.size} verified")
+                        CrashAndLogStore.recordEvent("FAST_CONNECT", "Tier 2 feed hit (${src.title}): ${finalized.size} verified")
                         return@withContext finalized
                     } else {
                         SourceRankStore.recordOutcome(context, src.url, src.title, verifiedCount = 0)

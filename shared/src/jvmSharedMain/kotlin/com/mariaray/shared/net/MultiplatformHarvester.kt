@@ -1,5 +1,6 @@
 package com.mariaray.shared.net
 
+import com.mariaray.shared.harvest.BootstrapSubscriptions
 import com.mariaray.shared.harvest.SubscriptionContentParser
 import com.mariaray.shared.model.ParsedProxy
 import com.mariaray.shared.model.SubLinkResult
@@ -72,14 +73,7 @@ object MultiplatformHarvester {
     private val jsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
-    val DEFAULT_FEEDS: List<SubscriptionFeed> = listOf(
-        SubscriptionFeed("https://raw.githubusercontent.com/v2FreeHub/v2hub-configs/refs/heads/main/Sub-AutoUpdate", "v2FreeHub AutoUpdate", "CURATED"),
-        SubscriptionFeed("https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Sub1.txt", "Barry-Far V2Ray Sub1", "CURATED"),
-        SubscriptionFeed("https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/Eternity", "V2RayAggregator Eternity", "CURATED"),
-        SubscriptionFeed("https://github.com/Epodonios/v2ray-configs", "Epodonios V2Ray Configs", "CURATED"),
-        SubscriptionFeed("https://t.me/s/v2ray_configs_pool", "Telegram @v2ray_configs_pool", "TELEGRAM"),
-        SubscriptionFeed("https://t.me/s/PrivateVPNs", "Telegram @PrivateVPNs", "TELEGRAM")
-    )
+    val DEFAULT_FEEDS: List<SubscriptionFeed> = BootstrapSubscriptions.ALL_FEEDS
 
     private val PROXY_TOPIC_KEYWORDS = listOf(
         "v2ray", "vless", "vmess", "trojan", "clash", "mihomo",
@@ -643,16 +637,29 @@ object MultiplatformHarvester {
             }.awaitAll()
         }
 
-        val feeds = if (enabledFeeds.isNotEmpty()) enabledFeeds else DEFAULT_FEEDS
-        onProgress("Harvesting ${feeds.size} verified subscription feeds...")
-        feeds.map { feed ->
+        val primaryFeeds = if (enabledFeeds.isNotEmpty()) enabledFeeds else BootstrapSubscriptions.FAST_FEEDS
+        onProgress("Harvesting ${primaryFeeds.size} verified GitHub raw feeds...")
+        primaryFeeds.map { feed ->
             async(Dispatchers.IO) {
-                withTimeoutOrNull(11_000) {
+                withTimeoutOrNull(10_000) {
                     val ins = inspectAndVerifyUrl(feed.url, feed.title, feed.sourceType)
                     if (ins.isValid) ins.proxies.forEach { byFp.putIfAbsent(it.fingerprint, HarvestedProxy(it, feed.title)) }
                 }
             }
         }.awaitAll()
+
+        if (enabledFeeds.isEmpty() && byFp.size < 150) {
+            val bulkFeeds = BootstrapSubscriptions.ALL_FEEDS.drop(BootstrapSubscriptions.FAST_FEEDS.size).take(4)
+            onProgress("Expanding with ${bulkFeeds.size} high-volume GitHub raw pools...")
+            bulkFeeds.map { feed ->
+                async(Dispatchers.IO) {
+                    withTimeoutOrNull(12_000) {
+                        val ins = inspectAndVerifyUrl(feed.url, feed.title, feed.sourceType)
+                        if (ins.isValid) ins.proxies.forEach { byFp.putIfAbsent(it.fingerprint, HarvestedProxy(it, feed.title)) }
+                    }
+                }
+            }.awaitAll()
+        }
 
         if (byFp.size < 40) {
             onProgress("Topping up with live multi-source search...")

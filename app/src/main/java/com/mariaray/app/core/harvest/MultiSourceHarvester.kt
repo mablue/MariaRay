@@ -38,15 +38,15 @@ data class VerifiedUrlInspection(
 
 object MultiSourceHarvester {
 
-    val DEFAULT_CURATED_SOURCES: List<SubscriptionSourceEntity> = listOf(
+    val FAST_BOOTSTRAP_SOURCES: List<SubscriptionSourceEntity> = listOf(
         SubscriptionSourceEntity(
-            url = "https://raw.githubusercontent.com/v2FreeHub/v2hub-configs/refs/heads/main/Sub-AutoUpdate",
-            title = "v2FreeHub AutoUpdate",
+            url = "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/super-sub.txt",
+            title = "MatinGhanbari Super-Sub",
             sourceType = "CURATED"
         ),
         SubscriptionSourceEntity(
             url = "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Sub1.txt",
-            title = "Barry-Far V2Ray Sub1",
+            title = "Barry-Far Sub1",
             sourceType = "CURATED"
         ),
         SubscriptionSourceEntity(
@@ -55,19 +55,92 @@ object MultiSourceHarvester {
             sourceType = "CURATED"
         ),
         SubscriptionSourceEntity(
-            url = "https://github.com/Epodonios/v2ray-configs",
-            title = "Epodonios V2Ray Configs",
+            url = "https://raw.githubusercontent.com/ShatakVPN/ConfigForge-V2Ray/main/configs/vless.txt",
+            title = "ConfigForge VLESS",
             sourceType = "CURATED"
         ),
         SubscriptionSourceEntity(
-            url = "https://t.me/s/v2ray_configs_pool",
-            title = "Telegram @v2ray_configs_pool",
-            sourceType = "TELEGRAM"
+            url = "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/vless.txt",
+            title = "MatinGhanbari VLESS",
+            sourceType = "CURATED"
         ),
         SubscriptionSourceEntity(
-            url = "https://t.me/s/PrivateVPNs",
-            title = "Telegram @PrivateVPNs",
-            sourceType = "TELEGRAM"
+            url = "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/hysteria2.txt",
+            title = "MatinGhanbari Hysteria2",
+            sourceType = "CURATED"
+        ),
+        SubscriptionSourceEntity(
+            url = "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/trojan.txt",
+            title = "MatinGhanbari Trojan",
+            sourceType = "CURATED"
+        ),
+        SubscriptionSourceEntity(
+            url = "https://raw.githubusercontent.com/miladtahanian/V2RayCFGDumper/main/sub.txt",
+            title = "V2RayCFGDumper Sub",
+            sourceType = "CURATED"
+        ),
+        SubscriptionSourceEntity(
+            url = "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/EternityAir",
+            title = "V2RayAggregator EternityAir",
+            sourceType = "CURATED"
+        ),
+        SubscriptionSourceEntity(
+            url = "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/trojan.txt",
+            title = "Barry-Far Trojan",
+            sourceType = "CURATED"
+        ),
+        SubscriptionSourceEntity(
+            url = "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/ss.txt",
+            title = "MatinGhanbari Shadowsocks",
+            sourceType = "CURATED"
+        ),
+        SubscriptionSourceEntity(
+            url = "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/snippets/nodes.meta.yml",
+            title = "NoMoreWalls Meta YAML",
+            sourceType = "CURATED"
+        )
+    )
+
+    val DEFAULT_CURATED_SOURCES: List<SubscriptionSourceEntity> = FAST_BOOTSTRAP_SOURCES + listOf(
+        SubscriptionSourceEntity(
+            url = "https://raw.githubusercontent.com/v2FreeHub/v2hub-configs/main/Sub-AutoUpdate",
+            title = "v2FreeHub AutoUpdate",
+            sourceType = "CURATED"
+        ),
+        SubscriptionSourceEntity(
+            url = "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/all_sub.txt",
+            title = "MatinGhanbari All-Sub",
+            sourceType = "CURATED"
+        ),
+        SubscriptionSourceEntity(
+            url = "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt",
+            title = "V2RayAggregator Merge",
+            sourceType = "CURATED"
+        ),
+        SubscriptionSourceEntity(
+            url = "https://raw.githubusercontent.com/ShatakVPN/ConfigForge-V2Ray/main/configs/all.txt",
+            title = "ConfigForge All",
+            sourceType = "CURATED"
+        ),
+        SubscriptionSourceEntity(
+            url = "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/vless.txt",
+            title = "Barry-Far VLESS Pool",
+            sourceType = "CURATED"
+        ),
+        SubscriptionSourceEntity(
+            url = "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/vmess.txt",
+            title = "Barry-Far VMess Pool",
+            sourceType = "CURATED"
+        ),
+        SubscriptionSourceEntity(
+            url = "https://raw.githubusercontent.com/NiREvil/vless/main/sub/SSTime",
+            title = "NiREvil SSTime",
+            sourceType = "CURATED"
+        ),
+        SubscriptionSourceEntity(
+            url = "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/All_Configs_Sub.txt",
+            title = "Barry-Far All Configs",
+            sourceType = "CURATED"
         )
     )
 
@@ -190,49 +263,109 @@ object MultiSourceHarvester {
                 )
             }
         } else {
-            // Clean empty-start discovery: explore the 250+ query catalog in parallel adaptive waves
-            // guided by the Fuzzy Knowledge Circle — never falls back to hardcoded default subscriptions!
-            val triedIds = mutableSetOf<String>()
-            for (wave in 0 until 3) {
-                val fuzzyResults = withTimeoutOrNull(14_000) {
-                    SubLinkFinder.fuzzyParallelDiscover(
-                        context = context,
-                        httpClient = directClient,
-                        targetCount = 16,
-                        batchSize = 8,
-                        waveIndex = wave,
-                        excludeQueryIds = triedIds,
-                        onTriedQueries = { triedIds.addAll(it) },
-                        onStep = onProgress
-                    )
-                }.orEmpty()
-
-                if (fuzzyResults.isNotEmpty()) {
-                    onProgress("Validating ${fuzzyResults.size} fuzzy-discovered feeds...")
-                    val sem = Semaphore(6)
-                    fuzzyResults.shuffled().map { res ->
-                        async(Dispatchers.IO) {
-                            sem.withPermit {
-                                val added = withTimeoutOrNull(9_000) {
-                                    var localAdded = 0
-                                    fetchUrlExpandingGithub(
-                                        url = res.url,
-                                        label = "Live:${res.source}",
-                                        sourceHint = "WEB",
-                                        httpClient = directClient
-                                    ) { raw, lbl, hint, explicit ->
-                                        val c = collectClassified(raw, lbl, hint, explicit)
-                                        localAdded += c
-                                        c
-                                    }
-                                    localAdded
-                                } ?: 0
-                                FuzzyCircleEngine.recordSourceSignal(context, res.url, verifiedCount = added)
+            // Instant bootstrap from verified GitHub raw feeds first (fast filtered tier -> bulk pools),
+            // then expand with Fuzzy Circle parallel search only if the pool is still small.
+            val fastBatch = FAST_BOOTSTRAP_SOURCES.take(8)
+            onProgress("Loading ${fastBatch.size} verified GitHub raw feeds...")
+            val bootSem = Semaphore(6)
+            fastBatch.map { src ->
+                async(Dispatchers.IO) {
+                    bootSem.withPermit {
+                        val feedAdded = AtomicInteger(0)
+                        val started = System.currentTimeMillis()
+                        withTimeoutOrNull(9_000) {
+                            fetchUrlExpandingGithub(
+                                url = src.url,
+                                label = src.title,
+                                sourceHint = src.sourceType,
+                                httpClient = directClient
+                            ) { raw, lbl, hint, explicit ->
+                                val c = collectClassified(raw, lbl, hint, explicit)
+                                feedAdded.addAndGet(c)
+                                c
                             }
                         }
-                    }.awaitAll()
+                        val elapsed = (System.currentTimeMillis() - started).toInt().coerceAtLeast(1)
+                        SourceRankStore.recordOutcome(
+                            context = context,
+                            url = src.url,
+                            label = src.title,
+                            verifiedCount = feedAdded.get(),
+                            avgLatencyMs = if (feedAdded.get() > 0) elapsed else -1
+                        )
+                        FuzzyCircleEngine.recordSourceSignal(
+                            context = context,
+                            urlOrLabel = src.url,
+                            verifiedCount = feedAdded.get(),
+                            avgLatencyMs = if (feedAdded.get() > 0) elapsed else -1
+                        )
+                    }
                 }
-                if (byFingerprint.size >= 40) break
+            }.awaitAll()
+
+            if (byFingerprint.size < 120) {
+                val bulkBatch = DEFAULT_CURATED_SOURCES.drop(FAST_BOOTSTRAP_SOURCES.size).take(4)
+                onProgress("Expanding with ${bulkBatch.size} high-volume GitHub raw pools...")
+                bulkBatch.map { src ->
+                    async(Dispatchers.IO) {
+                        bootSem.withPermit {
+                            withTimeoutOrNull(11_000) {
+                                fetchUrlExpandingGithub(
+                                    url = src.url,
+                                    label = src.title,
+                                    sourceHint = src.sourceType,
+                                    httpClient = directClient,
+                                    collect = ::collectClassified
+                                )
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+
+            if (byFingerprint.size < 80) {
+                val triedIds = mutableSetOf<String>()
+                for (wave in 0 until 2) {
+                    val fuzzyResults = withTimeoutOrNull(14_000) {
+                        SubLinkFinder.fuzzyParallelDiscover(
+                            context = context,
+                            httpClient = directClient,
+                            targetCount = 16,
+                            batchSize = 8,
+                            waveIndex = wave,
+                            excludeQueryIds = triedIds,
+                            onTriedQueries = { triedIds.addAll(it) },
+                            onStep = onProgress
+                        )
+                    }.orEmpty()
+
+                    if (fuzzyResults.isNotEmpty()) {
+                        onProgress("Validating ${fuzzyResults.size} fuzzy-discovered feeds...")
+                        val sem = Semaphore(6)
+                        fuzzyResults.shuffled().map { res ->
+                            async(Dispatchers.IO) {
+                                sem.withPermit {
+                                    val added = withTimeoutOrNull(9_000) {
+                                        var localAdded = 0
+                                        fetchUrlExpandingGithub(
+                                            url = res.url,
+                                            label = "Live:${res.source}",
+                                            sourceHint = "WEB",
+                                            httpClient = directClient
+                                        ) { raw, lbl, hint, explicit ->
+                                            val c = collectClassified(raw, lbl, hint, explicit)
+                                            localAdded += c
+                                            c
+                                        }
+                                        localAdded
+                                    } ?: 0
+                                    FuzzyCircleEngine.recordSourceSignal(context, res.url, verifiedCount = added)
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                    if (byFingerprint.size >= 40) break
+                }
             }
 
             if (customTgUrls.isNotEmpty()) {
