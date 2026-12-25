@@ -31,6 +31,10 @@ NOSTR_LICENSE_RELAYS=wss://nos.lol,wss://relay.primal.net,wss://relay.damus.io
 # Keep the matching PRIVATE signing key strictly on your private server!
 LICENSE_PUBLIC_KEY_B64=CHANGE_ME_ED25519_PUBLIC_KEY
 
+# --- Owner / Family Lifetime VIP Unlock Code Hash (PBKDF2-SHA256 ONLY!) ---
+# Format: pbkdf2:<iterations>:<saltHex>:<hashHex> — NEVER put the plaintext VIP code here!
+VIP_UNLOCK_HASH=CHANGE_ME_PBKDF2_HASH
+
 # --- Lightning / Nostr Zaps (Public Lightning Address ONLY, e.g. you@coinos.io or you@blink.sv) ---
 # NOTE: Do NOT paste a one-time `lnbc1...` invoice here — use your permanent `name@domain` address.
 LIGHTNING_ADDRESS=CHANGE_ME_NAME@coinos.io

@@ -1,4 +1,4 @@
-name: Build Split Release APKs, AAB & Bazaar .bin
+name: Build GitHub & F-Droid Release APKs
 
 on:
   push:
@@ -41,74 +41,77 @@ jobs:
       - name: Install SDK packages
         run: yes | sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
-      - name: Load keystores, mariaray-config.txt & verify fingerprints
+      - name: Load single release keystore from Secrets (or repo) & verify fingerprint
         env:
           STABLE_KEYSTORE_B64: ${{ secrets.STABLE_KEYSTORE_B64 }}
           STABLE_KEYSTORE_PASSWORD: ${{ secrets.STABLE_KEYSTORE_PASSWORD }}
-          MARKET_KEYSTORE_B64: ${{ secrets.MARKET_KEYSTORE_B64 }}
-          MARKET_KEYSTORE_PASSWORD: ${{ secrets.MARKET_KEYSTORE_PASSWORD }}
-          PLAY_KEYSTORE_B64: ${{ secrets.PLAY_KEYSTORE_B64 }}
-          PLAY_KEYSTORE_PASSWORD: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
-          GH_STORE_PASS: ${{ secrets.STORE_PASSWORD }}
-          GH_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
           mkdir -p keystore
 
-          # Restore keystores & passwords from GitHub Secrets when excluded by .gitignore
+          # Restore single signing key from GitHub Secrets when excluded by .gitignore
           if [ ! -f keystore/mariaray.jks ] && [ -n "${STABLE_KEYSTORE_B64:-}" ]; then
             printf '%s' "$STABLE_KEYSTORE_B64" | base64 -d > keystore/mariaray.jks
           fi
           if [ ! -f keystore/mariaray-keystore-password.txt ] && [ -n "${STABLE_KEYSTORE_PASSWORD:-}" ]; then
             printf '%s' "$STABLE_KEYSTORE_PASSWORD" > keystore/mariaray-keystore-password.txt
           fi
-          if [ ! -f keystore/mariaray-market.jks ] && [ -n "${MARKET_KEYSTORE_B64:-}" ]; then
-            printf '%s' "$MARKET_KEYSTORE_B64" | base64 -d > keystore/mariaray-market.jks
-          fi
-          if [ ! -f keystore/mariaray-market-password.txt ] && [ -n "${MARKET_KEYSTORE_PASSWORD:-}" ]; then
-            printf '%s' "$MARKET_KEYSTORE_PASSWORD" > keystore/mariaray-market-password.txt
-          fi
-          if [ ! -f keystore/mariaray-play.jks ] && [ -n "${PLAY_KEYSTORE_B64:-}" ]; then
-            printf '%s' "$PLAY_KEYSTORE_B64" | base64 -d > keystore/mariaray-play.jks
-          fi
-          if [ ! -f keystore/mariaray-play-password.txt ] && [ -n "${PLAY_KEYSTORE_PASSWORD:-}" ]; then
-            printf '%s' "$PLAY_KEYSTORE_PASSWORD" > keystore/mariaray-play-password.txt
+
+          if [ ! -f keystore/mariaray.jks ] || [ ! -f keystore/mariaray-keystore-password.txt ]; then
+            echo "::error::Missing STABLE_KEYSTORE_B64 or STABLE_KEYSTORE_PASSWORD secret! Run 'Generate Single Release Key & Nostr Issuer Keypair' workflow first."
+            exit 1
           fi
 
-          for f in \
-            keystore/mariaray.jks \
-            keystore/mariaray-keystore-password.txt \
-            keystore/mariaray-market.jks \
-            keystore/mariaray-market-password.txt \
-            keystore/mariaray-play.jks \
-            keystore/mariaray-play-password.txt \
-            mariaray-config.txt; do
-            if [ ! -f "$f" ]; then
-              echo "::error::Missing required signing file: $f (add the matching GitHub Actions Secret)"
-              exit 1
+          # Gradle config phase in app/build.gradle.kts reads password files for unused profiles too.
+          # Populate them from the single stable password only in runner temp workspace (never committed).
+          for p in keystore/mariaray-market-password.txt keystore/mariaray-play-password.txt; do
+            if [ ! -f "$p" ]; then
+              cp keystore/mariaray-keystore-password.txt "$p"
             fi
           done
 
           STABLE_PASS=$(tr -d '[:space:]' < keystore/mariaray-keystore-password.txt)
-          MARKET_PASS=$(tr -d '[:space:]' < keystore/mariaray-market-password.txt)
-          PLAY_PASS=$(tr -d '[:space:]' < keystore/mariaray-play-password.txt)
-
           echo "::add-mask::$STABLE_PASS"
-          echo "::add-mask::$MARKET_PASS"
-          echo "::add-mask::$PLAY_PASS"
-
           keytool -list -v -keystore keystore/mariaray.jks -storepass "$STABLE_PASS" -alias mariaray | grep -E "Alias name:|SHA256:"
-          keytool -list -v -keystore keystore/mariaray-market.jks -storepass "$MARKET_PASS" -alias mariaray_market | grep -E "Alias name:|SHA256:"
-          keytool -list -v -keystore keystore/mariaray-play.jks -storepass "$PLAY_PASS" -alias mariaray_play | grep -E "Alias name:|SHA256:"
 
-          {
-            echo "MARKET_KS_PATH=$PWD/keystore/mariaray-market.jks"
-            echo "MARKET_KS_ALIAS=mariaray_market"
-            echo "MARKET_KS_PASS=$MARKET_PASS"
-            echo "STABLE_KS_PATH=$PWD/keystore/mariaray.jks"
-            echo "STABLE_KS_ALIAS=mariaray"
-            echo "STABLE_KS_PASS=$STABLE_PASS"
-          } >> "$GITHUB_ENV"
+      - name: Inject optional public config Secrets into assets/wallets.txt
+        env:
+          SEC_VIP_HASH: ${{ secrets.VIP_UNLOCK_HASH }}
+          SEC_NOSTR_PUB: ${{ secrets.NOSTR_ISSUER_PUBKEY_HEX }}
+          SEC_LN_ADDR: ${{ secrets.LIGHTNING_ADDRESS }}
+        run: |
+          python3 - <<'PYEOF'
+          import os, pathlib
+          p = pathlib.Path("app/src/main/assets/wallets.txt")
+          if not p.exists():
+              raise SystemExit(0)
+          lines = p.read_text(encoding="utf-8").splitlines()
+          updates = {
+              "VIP_UNLOCK_HASH": os.environ.get("SEC_VIP_HASH", "").strip(),
+              "NOSTR_ISSUER_PUBKEY_HEX": os.environ.get("SEC_NOSTR_PUB", "").strip(),
+              "LIGHTNING_ADDRESS": os.environ.get("SEC_LN_ADDR", "").strip(),
+          }
+          updates = {k: v for k, v in updates.items() if v}
+          if not updates:
+              print("No optional wallets.txt secret overrides provided.")
+              raise SystemExit(0)
+          out = []
+          seen = set()
+          for line in lines:
+              s = line.strip()
+              if "=" in s and not s.startswith("#"):
+                  k = s.split("=", 1)[0].strip().upper()
+                  if k in updates:
+                      out.append(f"{k}={updates[k]}")
+                      seen.add(k)
+                      continue
+              out.append(line)
+          for k, v in updates.items():
+              if k not in seen:
+                  out.append(f"{k}={v}")
+          p.write_text("\n".join(out) + "\n", encoding="utf-8")
+          print("Updated keys in assets/wallets.txt:", ", ".join(sorted(updates.keys())))
+          PYEOF
 
       - name: Resolve latest Xray-core & sing-box versions
         id: resolve_cores
@@ -156,7 +159,7 @@ jobs:
           curl -fsSL -o /tmp/xray-x64.zip "https://github.com/XTLS/Xray-core/releases/download/${XRAY_VER}/Xray-linux-64.zip"
           unzip -oq /tmp/xray-x64.zip -d /tmp/xx64 && cp /tmp/xx64/xray app/src/main/jniLibs/x86_64/libxray.so
 
-          # sing-box per ABI (prefer native android-arm64 if provided, otherwise linux static binary)
+          # sing-box per ABI
           curl -fsSL -o /tmp/sb-arm64.tar.gz "https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-android-arm64.tar.gz" || \
             curl -fsSL -o /tmp/sb-arm64.tar.gz "https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-linux-arm64.tar.gz"
           mkdir -p /tmp/sb64 && tar -xzf /tmp/sb-arm64.tar.gz -C /tmp/sb64
@@ -184,7 +187,7 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build Minified Split Release APKs, AABs & Cafe Bazaar .bin
+      - name: Build Minified Signed Release APKs (Universal + Split ABI)
         id: build_pkg
         env:
           VERSION_CODE: ${{ github.run_number }}
@@ -197,9 +200,10 @@ jobs:
           TAG="v${VER}-${SHA}"
 
           mkdir -p dist-release
-          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)
           GRADLE_CI_FLAGS=(
             -PskipLocalCoreDownload=true
+            -PtargetStore=all
+            -PsigningProfile=stable
             -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -Dfile.encoding=UTF-8"
             --max-workers=1
             --no-daemon
@@ -219,74 +223,28 @@ jobs:
               app/build/intermediates/apk/release
           }
 
-          echo "=== 1) Cafe Bazaar Split Release APKs (minified + unique ABI versionCodes) ==="
+          echo "=== 1) Split ABI Release APKs (smaller downloads for GitHub / IzzyOnDroid / F-Droid) ==="
           clean_apk_pkg_state
-          gradle :app:assembleRelease -PsplitApks=true -PtargetStore=bazaar "${GRADLE_CI_FLAGS[@]}"
+          gradle :app:assembleRelease -PsplitApks=true "${GRADLE_CI_FLAGS[@]}"
           shopt -s nullglob
           for f in app/build/outputs/apk/release/app-*-release.apk; do
             base=$(basename "$f")
             abi=$(echo "$base" | sed -E 's/^app-(.+)-release\.apk$/\1/')
-            out="dist-release/mariaray-${VER}-${SHA}-bazaar-${abi}.apk"
-            cp "$f" "$out"
-            [ -n "$AAPT2" ] && echo "Bazaar [$abi]: $("$AAPT2" dump badging "$out" | head -n 1)"
+            cp "$f" "dist-release/mariaray-${VER}-${SHA}-${abi}.apk"
           done
 
-          echo "=== 2) Myket Split Release APKs (minified + unique ABI versionCodes) ==="
+          echo "=== 2) Universal Release APK ==="
           clean_apk_pkg_state
-          gradle :app:assembleRelease -PsplitApks=true -PtargetStore=myket "${GRADLE_CI_FLAGS[@]}" "${SKIP_LINT_FLAGS[@]}"
-          for f in app/build/outputs/apk/release/app-*-release.apk; do
-            base=$(basename "$f")
-            abi=$(echo "$base" | sed -E 's/^app-(.+)-release\.apk$/\1/')
-            out="dist-release/mariaray-${VER}-${SHA}-myket-${abi}.apk"
-            cp "$f" "$out"
-          done
+          gradle :app:assembleRelease "${GRADLE_CI_FLAGS[@]}" "${SKIP_LINT_FLAGS[@]}"
+          cp app/build/outputs/apk/release/app-release.apk "dist-release/mariaray-${VER}-${SHA}-universal.apk"
 
-          echo "=== 3) Cafe Bazaar Android App Bundle (.aab) ==="
-          gradle :app:bundleRelease -PtargetStore=bazaar "${GRADLE_CI_FLAGS[@]}" "${SKIP_LINT_FLAGS[@]}"
-          AAB_BAZAAR="dist-release/mariaray-${VER}-${SHA}-bazaar.aab"
-          cp app/build/outputs/bundle/release/app-release.aab "$AAB_BAZAAR"
-
-          echo "=== 4) Generate Cafe Bazaar .bin via cafebazaar/bundle-signer v0.1.14 ==="
-          SIGNER_JAR="$RUNNER_TEMP/bundlesigner-0.1.14.jar"
-          curl -fsSL --retry 3 \
-            "https://github.com/cafebazaar/bundle-signer/releases/download/v0.1.14/bundlesigner-0.1.14.jar" \
-            -o "$SIGNER_JAR"
-          BIN_TMP="$RUNNER_TEMP/bin_out"
-          rm -rf "$BIN_TMP" && mkdir -p "$BIN_TMP"
-          java -jar "$SIGNER_JAR" genbin -v \
-            --bundle "$AAB_BAZAAR" \
-            --bin "$BIN_TMP" \
-            --v2-signing-enabled true \
-            --v3-signing-enabled false \
-            --ks "$MARKET_KS_PATH" \
-            --ks-key-alias "$MARKET_KS_ALIAS" \
-            --ks-pass env:MARKET_KS_PASS \
-            --key-pass env:MARKET_KS_PASS
-          BIN_FILES=("$BIN_TMP"/*.bin)
-          if [ "${#BIN_FILES[@]}" -eq 0 ]; then
-            echo "::error::bundle-signer did not produce a .bin file!"
-            exit 1
-          fi
-          cp "${BIN_FILES[0]}" "dist-release/mariaray-${VER}-${SHA}-bazaar.bin"
-
-          echo "=== 5) Google Play Android App Bundle (.aab) ==="
-          gradle :app:bundleRelease -PtargetStore=play "${GRADLE_CI_FLAGS[@]}" "${SKIP_LINT_FLAGS[@]}"
-          cp app/build/outputs/bundle/release/app-release.aab "dist-release/mariaray-${VER}-${SHA}-play.aab"
-
-          echo "=== 6) Universal All-Stores Sideload APK ==="
-          clean_apk_pkg_state
-          gradle :app:assembleRelease -PtargetStore=all "${GRADLE_CI_FLAGS[@]}" "${SKIP_LINT_FLAGS[@]}"
-          cp app/build/outputs/apk/release/app-release.apk "dist-release/mariaray-${VER}-${SHA}-universal-release.apk"
-
-          (cd dist-release && sha256sum *.apk *.aab *.bin > SHA256SUMS.txt)
+          (cd dist-release && sha256sum *.apk > SHA256SUMS.txt)
           ls -lh dist-release/
 
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "ver=$VER" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
 
-      # No actions/upload-artifact (zero 600MB Actions zip quota bloat).
-      # Publish signed minified APKs, AABs, and Cafe Bazaar .bin directly to GitHub Releases.
       - name: Publish Tagged GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -301,12 +259,12 @@ jobs:
           tag_name: latest-apk
           name: "MariaRay v${{ steps.build_pkg.outputs.ver }} (${{ steps.build_pkg.outputs.sha }})"
           body: |
-            Minified R8 signed releases (v${{ steps.build_pkg.outputs.ver }} / ${{ steps.build_pkg.outputs.sha }}):
-            - `mariaray-*-bazaar-*.apk` (Cafe Bazaar split ABI APKs)
-            - `mariaray-*-myket-*.apk` (Myket split ABI APKs)
-            - `mariaray-*-bazaar.aab` & `mariaray-*-bazaar.bin` (Cafe Bazaar App Bundle + bundle-signer v0.1.14 signed `.bin`)
-            - `mariaray-*-play.aab` (Google Play App Bundle)
-            - `mariaray-*-universal-release.apk` (Direct sideload universal APK)
+            Signed release APKs for GitHub Releases, IzzyOnDroid & F-Droid (v${{ steps.build_pkg.outputs.ver }} / ${{ steps.build_pkg.outputs.sha }}):
+            - `mariaray-*-arm64-v8a.apk` (Modern Android phones — recommended)
+            - `mariaray-*-armeabi-v7a.apk` (Older 32-bit Android phones)
+            - `mariaray-*-x86_64.apk` (Emulators / Chromebooks)
+            - `mariaray-*-universal.apk` (Universal APK for all devices)
+            - `SHA256SUMS.txt` (Verify file integrity)
           prerelease: true
           make_latest: "true"
           files: dist-release/*

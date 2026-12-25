@@ -17,6 +17,8 @@ import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.util.Locale
 import java.util.UUID
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 import kotlin.math.ceil
 
 enum class AccessPlanId(val key: String, val durationDays: Int, val label: String) {
@@ -175,6 +177,7 @@ object AccessPassManager {
     @Volatile private var bonusPerInvite = 5
     @Volatile private var maxReferralDays = 60
     @Volatile private var licensePublicKeyB64 = ""
+    @Volatile private var vipUnlockHash = ""
     @Volatile private var nostrIssuerPubkeyHex = ""
     @Volatile private var nostrRelays: List<String> = listOf(
         "wss://nos.lol",
@@ -454,7 +457,14 @@ object AccessPassManager {
     fun redeemFriendInvite(context: Context?, rawCode: String): PassActionResult {
         ensureLoaded(context)
         val appCtx = context?.applicationContext ?: return PassActionResult.Error("Context unavailable")
-        val normalized = rawCode.trim().uppercase(Locale.US).let {
+        val trimmedRaw = rawCode.trim().uppercase(Locale.US)
+
+        // Check hashed owner/family lifetime VIP code first (constant-time PBKDF2-SHA256; zero plaintext in APK)
+        if (trimmedRaw.length >= 10 && verifyVipCode(trimmedRaw)) {
+            return grantLifetimeVip(appCtx)
+        }
+
+        val normalized = trimmedRaw.let {
             if (it.matches(Regex("^[A-Z2-9]{6}$"))) "INV-$it" else it
         }
         if (!INVITE_REGEX.matches(normalized)) {
@@ -481,6 +491,53 @@ object AccessPassManager {
         }
     }
 
+    private fun grantLifetimeVip(appCtx: Context): PassActionResult {
+        val now = System.currentTimeMillis()
+        val lifetimeExpMs = now + 36_500L * DAY_MS // 100 years (permanent)
+        synchronized(lock) {
+            val newIds = (persisted.appliedLicenseIds + "vip:lifetime").distinct().takeLast(32)
+            persisted = persisted.copy(
+                proExpiresAtMs = maxOf(persisted.proExpiresAtMs, lifetimeExpMs),
+                proPlanLabel = "LIFETIME",
+                appliedLicenseIds = newIds
+            )
+            saveLocked(appCtx)
+            publishLocked(now)
+        }
+        return PassActionResult.Success("Lifetime VIP pass unlocked permanently!")
+    }
+
+    /**
+     * Verifies an owner/family VIP passcode against `VIP_UNLOCK_HASH`
+     * formatted as `pbkdf2:<iterations>:<saltHex>:<hashHex>` using PBKDF2WithHmacSHA256.
+     */
+    private fun verifyVipCode(normalizedCode: String): Boolean {
+        val spec = vipUnlockHash.trim()
+        if (!spec.startsWith("pbkdf2:", ignoreCase = true)) return false
+        val parts = spec.split(':')
+        if (parts.size != 4) return false
+        val iterations = parts[1].toIntOrNull()?.takeIf { it in 10_000..500_000 } ?: return false
+        val salt = hexToBytes(parts[2]) ?: return false
+        val expected = hexToBytes(parts[3]) ?: return false
+        if (salt.size < 8 || expected.size != 32) return false
+        return runCatching {
+            val keySpec = PBEKeySpec(normalizedCode.toCharArray(), salt, iterations, expected.size * 8)
+            val skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            val derived = skf.generateSecret(keySpec).encoded
+            MessageDigest.isEqual(derived, expected)
+        }.getOrDefault(false)
+    }
+
+    private fun hexToBytes(hex: String): ByteArray? {
+        val clean = hex.trim().lowercase(Locale.US)
+        if (clean.length % 2 != 0 || clean.isEmpty()) return null
+        return runCatching {
+            ByteArray(clean.length / 2) { i ->
+                clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            }
+        }.getOrNull()
+    }
+
     /**
      * Verifies and activates a server-issued Ed25519-signed license token (`MRL1.<payload>.<sig>`).
      * Requires a real Ed25519 public key configured in `assets/wallets.txt`.
@@ -489,6 +546,10 @@ object AccessPassManager {
     fun activateSignedLicense(context: Context?, rawToken: String): PassActionResult {
         ensureLoaded(context)
         val appCtx = context?.applicationContext ?: return PassActionResult.Error("Context unavailable")
+        val upperToken = rawToken.trim().uppercase(Locale.US)
+        if (upperToken.length >= 10 && verifyVipCode(upperToken)) {
+            return grantLifetimeVip(appCtx)
+        }
         val keyB64 = licensePublicKeyB64
         if (isPlaceholderValue(keyB64)) {
             return PassActionResult.Error("License verification key is not configured in wallets.txt yet")
@@ -766,6 +827,7 @@ object AccessPassManager {
         var bDays = 5
         var maxDays = 60
         var pubKey = ""
+        var vipHash = ""
         var issuerPub = ""
         var parsedRelays: List<String> = listOf(
             "wss://nos.lol",
@@ -790,6 +852,7 @@ object AccessPassManager {
                         "PLAN_QUARTERLY" -> value.toDoubleOrNull()?.takeIf { it > 0 }?.let { qPrice = it }
                         "PLAN_YEARLY" -> value.toDoubleOrNull()?.takeIf { it > 0 }?.let { yPrice = it }
                         "LICENSE_PUBLIC_KEY_B64" -> pubKey = value
+                        "VIP_UNLOCK_HASH" -> vipHash = value
                         "NOSTR_ISSUER_PUBKEY_HEX" -> issuerPub = value.lowercase(Locale.US)
                         "NOSTR_LICENSE_RELAYS" -> {
                             val list = value.split(',')
@@ -825,6 +888,7 @@ object AccessPassManager {
         bonusPerInvite = bDays
         maxReferralDays = maxDays
         licensePublicKeyB64 = pubKey
+        vipUnlockHash = vipHash
         nostrIssuerPubkeyHex = issuerPub
         nostrRelays = parsedRelays
         plans = listOf(
