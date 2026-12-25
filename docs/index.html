@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MariaRay — Fast, Smart Access Optimizer</title>
+  <meta name="description" content="One-tap access optimizer for AI & developer tools (Gemini, AI Studio, Colab, OpenAI, GitHub). 6 languages, zero idle drain, direct GitHub Releases." />
+  <link rel="icon" type="image/png" href="screenshots/icon.png" />
+  <meta property="og:title" content="MariaRay — Fast · Smart · Private" />
+  <meta property="og:description" content="One-tap access optimizer for AI & developer services. 7-day free trial, 6 languages, zero idle battery drain." />
+  <meta property="og:image" content="screenshots/featureGraphic.png" />
+  <style>
+    :root {
+      --bg: #060811;
+      --surface: rgba(14, 21, 40, 0.78);
+      --surface-solid: #0e1528;
+      --border: rgba(79, 106, 168, 0.28);
+      --cyan: #22d3ee;
+      --violet: #8b5cf6;
+      --emerald: #34d399;
+      --rose: #f472b6;
+      --amber: #fbbf24;
+      --blue: #60a5fa;
+      --text: #f8fafc;
+      --muted: #9eb0cc;
+      --subtle: #6b7f9e;
+      --radius: 20px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Vazirmatn", "Noto Sans Arabic", sans-serif;
+      background:
+        radial-gradient(ellipse 80% 50% at 20% -10%, rgba(139, 92, 246, 0.24), transparent 60%),
+        radial-gradient(ellipse 70% 45% at 85% 0%, rgba(34, 211, 238, 0.18), transparent 55%),
+        radial-gradient(ellipse 60% 50% at 50% 100%, rgba(52, 211, 153, 0.12), transparent 65%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      min-height: 100vh;
+    }
+    .container { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+
+    /* Navbar */
+    header {
+      position: sticky; top: 0; z-index: 40;
+      backdrop-filter: blur(18px);
+      background: rgba(6, 8, 17, 0.78);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 12px 0; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text); font-weight: 800; font-size: 1.15rem; }
+    .brand img { width: 38px; height: 38px; border-radius: 10px; box-shadow: 0 0 18px rgba(34, 211, 238, 0.35); }
+    .lang-bar { display: flex; gap: 6px; flex-wrap: wrap; }
+    .lang-btn {
+      background: rgba(255, 255, 255, 0.05); color: var(--muted);
+      border: 1px solid var(--border); border-radius: 999px;
+      padding: 6px 12px; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .lang-btn:hover { color: var(--text); border-color: var(--cyan); }
+    .lang-btn.active {
+      background: linear-gradient(135deg, rgba(139, 92, 246, 0.35), rgba(34, 211, 238, 0.35));
+      color: var(--text); border-color: var(--cyan);
+    }
+
+    /* Hero */
+    .hero { padding: 56px 0 36px; text-align: center; }
+    .hero-icon {
+      width: 96px; height: 96px; border-radius: 24px; margin-bottom: 20px;
+      box-shadow: 0 0 50px rgba(34, 211, 238, 0.35), 0 0 90px rgba(139, 92, 246, 0.25);
+    }
+    .badge-row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-bottom: 18px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+      background: rgba(14, 21, 40, 0.85); border: 1px solid var(--border); color: var(--muted);
+    }
+    .pill.emerald { color: var(--emerald); border-color: rgba(52, 211, 153, 0.4); }
+    .pill.cyan { color: var(--cyan); border-color: rgba(34, 211, 238, 0.4); }
+    .pill.violet { color: #c4b5fd; border-color: rgba(139, 92, 246, 0.45); }
+    h1 {
+      font-size: clamp(2.1rem, 5vw, 3.6rem); font-weight: 900; letter-spacing: -0.02em;
+      background: linear-gradient(120deg, #ffffff 10%, var(--cyan) 55%, var(--violet) 95%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+      margin-bottom: 14px; line-height: 1.15;
+    }
+    .subtitle { max-width: 720px; margin: 0 auto 28px; color: var(--muted); font-size: clamp(1rem, 2vw, 1.16rem); }
+    .cta-row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-bottom: 16px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 13px 24px; border-radius: 14px; text-decoration: none;
+      font-weight: 700; font-size: 0.96rem; cursor: pointer; border: 1px solid transparent;
+      transition: transform 0.16s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+    }
+    .btn:hover { transform: translateY(-2px); }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--emerald), var(--cyan));
+      color: #041418; box-shadow: 0 10px 30px rgba(34, 211, 238, 0.28);
+    }
+    .btn-secondary {
+      background: var(--surface); color: var(--text); border-color: var(--border);
+    }
+    .btn-secondary:hover { border-color: var(--violet); }
+    .release-meta { font-size: 0.85rem; color: var(--subtle); margin-top: 8px; }
+    .banner-wrap {
+      margin: 34px auto 0; border-radius: 22px; overflow: hidden;
+      border: 1px solid var(--border); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+    }
+    .banner-wrap img { width: 100%; display: block; }
+
+    /* Sections */
+    section { padding: 48px 0; }
+    .sec-title { text-align: center; font-size: clamp(1.45rem, 3vw, 2rem); font-weight: 800; margin-bottom: 8px; }
+    .sec-sub { text-align: center; color: var(--muted); max-width: 640px; margin: 0 auto 28px; font-size: 0.96rem; }
+
+    /* Screenshots */
+    .shots-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+    .shot-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
+      padding: 10px; text-align: center; cursor: pointer;
+      transition: transform 0.2s ease, border-color 0.2s ease;
+    }
+    .shot-card:hover { transform: translateY(-4px); border-color: var(--cyan); }
+    .shot-card img { width: 100%; border-radius: 12px; display: block; }
+    .shot-cap { margin-top: 10px; font-size: 0.86rem; color: var(--muted); font-weight: 600; }
+
+    /* Features */
+    .feat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 20px; backdrop-filter: blur(12px);
+    }
+    .feat-icon {
+      width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center;
+      font-size: 1.25rem; margin-bottom: 12px;
+      background: rgba(139, 92, 246, 0.16); border: 1px solid rgba(139, 92, 246, 0.3);
+    }
+    .card h3 { font-size: 1.02rem; margin-bottom: 6px; }
+    .card p { font-size: 0.88rem; color: var(--muted); }
+
+    /* Downloads */
+    .dl-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+    .dl-card {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      padding: 16px 18px; text-decoration: none; color: var(--text);
+      transition: border-color 0.2s ease, transform 0.16s ease;
+    }
+    .dl-card:hover { border-color: var(--emerald); transform: translateY(-2px); }
+    .dl-card.featured { border-color: rgba(52, 211, 153, 0.55); background: rgba(16, 40, 38, 0.62); }
+    .dl-name { font-weight: 700; font-size: 0.96rem; }
+    .dl-desc { font-size: 0.82rem; color: var(--muted); }
+    .dl-tag {
+      font-size: 0.78rem; font-weight: 700; padding: 6px 12px; border-radius: 10px;
+      background: rgba(52, 211, 153, 0.16); color: var(--emerald); white-space: nowrap;
+    }
+
+    /* Plans */
+    .plan-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .plan-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 24px 20px; text-align: center;
+    }
+    .plan-card.popular {
+      border-color: rgba(34, 211, 238, 0.6);
+      box-shadow: 0 0 36px rgba(34, 211, 238, 0.16);
+    }
+    .plan-price { font-size: 2rem; font-weight: 900; margin: 10px 0 4px; color: var(--text); }
+    .plan-dur { color: var(--muted); font-size: 0.86rem; }
+
+    /* Donations */
+    .wallet-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+    .wallet-card {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      padding: 14px 16px;
+    }
+    .wallet-info { min-width: 0; flex: 1; }
+    .wallet-top { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .wallet-coin { font-weight: 700; font-size: 0.94rem; }
+    .wallet-net {
+      font-size: 0.72rem; font-weight: 700; padding: 2px 8px; border-radius: 6px;
+      background: rgba(34, 211, 238, 0.14); color: var(--cyan);
+    }
+    .wallet-addr {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem; color: var(--muted);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: ltr; text-align: left;
+    }
+    .copy-btn {
+      background: rgba(244, 114, 182, 0.16); color: var(--rose);
+      border: 1px solid rgba(244, 114, 182, 0.35); border-radius: 10px;
+      padding: 8px 14px; font-size: 0.8rem; font-weight: 700; cursor: pointer;
+      white-space: nowrap; transition: background 0.15s ease;
+    }
+    .copy-btn:hover { background: rgba(244, 114, 182, 0.28); }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border); padding: 28px 0 40px;
+      text-align: center; color: var(--subtle); font-size: 0.84rem;
+    }
+    footer a { color: var(--cyan); text-decoration: none; }
+
+    /* Lightbox & Toast */
+    .lightbox {
+      position: fixed; inset: 0; background: rgba(4, 6, 12, 0.92);
+      display: none; align-items: center; justify-content: center; z-index: 60; padding: 20px;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-height: 90vh; max-width: 92vw; border-radius: 16px; border: 1px solid var(--border); }
+    .toast {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px);
+      background: #0e3245; color: #cffafe; border: 1px solid var(--cyan);
+      padding: 10px 18px; border-radius: 999px; font-weight: 600; font-size: 0.88rem;
+      opacity: 0; pointer-events: none; transition: all 0.2s ease; z-index: 70;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @media (max-width: 900px) {
+      .shots-grid { grid-template-columns: repeat(2, 1fr); }
+      .feat-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 620px) {
+      .feat-grid, .dl-grid, .plan-grid, .wallet-grid { grid-template-columns: 1fr; }
+      .hero { padding-top: 38px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="#top">
+        <img src="screenshots/icon.png" alt="MariaRay" />
+        <span>MariaRay</span>
+      </a>
+      <div class="lang-bar" id="langBar">
+        <button class="lang-btn active" data-lang="en">EN</button>
+        <button class="lang-btn" data-lang="fa">فارسی</button>
+        <button class="lang-btn" data-lang="ar">العربية</button>
+        <button class="lang-btn" data-lang="tr">TR</button>
+        <button class="lang-btn" data-lang="ru">RU</button>
+        <button class="lang-btn" data-lang="zh">中文</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top" class="container">
+    <section class="hero">
+      <img src="screenshots/icon.png" alt="MariaRay Logo" class="hero-icon" />
+      <div class="badge-row">
+        <span class="pill emerald" id="pillTrial">7-Day Free Trial · +5 Days / Invite</span>
+        <span class="pill cyan" id="pillLangs">6 Languages · RTL & LTR</span>
+        <span class="pill violet" id="pillDrain">0% Idle Drain</span>
+      </div>
+      <h1 id="heroTitle">Fast, Smart Access to AI & Dev Tools</h1>
+      <p class="subtitle" id="heroSub">
+        One-tap access optimizer for Gemini, Google AI Studio, Colab, Kaggle, OpenAI, and GitHub. No complex setup, no trackers, direct signed updates from GitHub Releases.
+      </p>
+      <div class="cta-row">
+        <a id="primaryDownloadBtn" class="btn btn-primary" href="https://github.com/mablue/MariaRay/releases/latest">
+          <span>⬇</span><span id="ctaDownload">Download APK (arm64)</span>
+        </a>
+        <a class="btn btn-secondary" href="obtainium://add/https://github.com/mablue/MariaRay">
+          <span>🔄</span><span id="ctaObtainium">Auto-Update via Obtainium</span>
+        </a>
+        <a class="btn btn-secondary" href="#donate">
+          <span>❤</span><span id="ctaDonate">Donate</span>
+        </a>
+      </div>
+      <p class="release-meta" id="releaseMeta">Latest signed builds published directly on GitHub Releases</p>
+      <div class="banner-wrap">
+        <img src="screenshots/featureGraphic.png" alt="MariaRay Banner" />
+      </div>
+    </section>
+
+    <section id="screenshots">
+      <h2 class="sec-title" id="shotsTitle">App Preview</h2>
+      <p class="sec-sub" id="shotsSub">Designed with Nebula Fuzzy Cortex glass UI for effortless daily use.</p>
+      <div class="shots-grid">
+        <div class="shot-card" data-img="screenshots/1.png">
+          <img src="screenshots/1.png" alt="One-Tap Start" loading="lazy" />
+          <div class="shot-cap" id="cap1">One-Tap Connection</div>
+        </div>
+        <div class="shot-card" data-img="screenshots/2.png">
+          <img src="screenshots/2.png" alt="5-Ring Discovery" loading="lazy" />
+          <div class="shot-cap" id="cap2">5-Ring Smart Discovery</div>
+        </div>
+        <div class="shot-card" data-img="screenshots/3.png">
+          <img src="screenshots/3.png" alt="Live Status & LAN" loading="lazy" />
+          <div class="shot-cap" id="cap3">Live Status & LAN Share</div>
+        </div>
+        <div class="shot-card" data-img="screenshots/4.png">
+          <img src="screenshots/4.png" alt="6 Global Languages" loading="lazy" />
+          <div class="shot-cap" id="cap4">6 Languages & Privacy</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <h2 class="sec-title" id="featTitle">Why MariaRay?</h2>
+      <p class="sec-sub" id="featSub">Built for developers, students, and everyday users facing regional restrictions.</p>
+      <div class="feat-grid">
+        <div class="card"><div class="feat-icon">⚡</div><h3 id="f1t">One-Tap Start</h3><p id="f1d">Tap once and automatically discover fast, low-latency routes with zero manual config.</p></div>
+        <div class="card"><div class="feat-icon">🌀</div><h3 id="f2t">5-Ring Local Learning</h3><p id="f2d">Learns locally which sources and keywords perform best for your network.</p></div>
+        <div class="card"><div class="feat-icon">🏷️</div><h3 id="f3t">Custom Tags (+K / -K)</h3><p id="f3d">Boost preferred countries or services and automatically skip unwanted entries.</p></div>
+        <div class="card"><div class="feat-icon">🟢</div><h3 id="f4t">Live Service Checks</h3><p id="f4d">Clear badges verify reachability for Gemini, AI Studio, Colab, Kaggle, OpenAI, and GitHub.</p></div>
+        <div class="card"><div class="feat-icon">🔋</div><h3 id="f5t">Zero Idle Drain</h3><p id="f5d">Completely paused when disconnected — zero hidden background battery or data usage.</p></div>
+        <div class="card"><div class="feat-icon">📡</div><h3 id="f6t">LAN Sharing & QR</h3><p id="f6d">Share setups easily over local Wi-Fi / LAN with built-in QR tools.</p></div>
+      </div>
+    </section>
+
+    <section id="download">
+      <h2 class="sec-title" id="dlTitle">Direct Download</h2>
+      <p class="sec-sub" id="dlSub">Always verify builds from GitHub Releases or add the repo to Obtainium for automatic updates.</p>
+      <div class="dl-grid">
+        <a id="dlArm64" class="dl-card featured" href="https://github.com/mablue/MariaRay/releases/latest">
+          <div><div class="dl-name">Android · arm64-v8a</div><div class="dl-desc" id="dlArm64Desc">Modern Android phones (smallest & recommended)</div></div>
+          <span class="dl-tag" id="dlTagRec">Recommended</span>
+        </a>
+        <a id="dlArm32" class="dl-card" href="https://github.com/mablue/MariaRay/releases/latest">
+          <div><div class="dl-name">Android · armeabi-v7a</div><div class="dl-desc" id="dlArm32Desc">Older 32-bit Android phones</div></div>
+          <span class="dl-tag">APK</span>
+        </a>
+        <a id="dlX64" class="dl-card" href="https://github.com/mablue/MariaRay/releases/latest">
+          <div><div class="dl-name">Android · x86_64</div><div class="dl-desc" id="dlX64Desc">Emulators & Chromebooks</div></div>
+          <span class="dl-tag">APK</span>
+        </a>
+        <a id="dlWin" class="dl-card" href="https://github.com/mablue/MariaRay/releases/latest">
+          <div><div class="dl-name">Windows · x64</div><div class="dl-desc">Installer (.msi) / Portable</div></div>
+          <span class="dl-tag">.msi</span>
+        </a>
+        <a id="dlLinux" class="dl-card" href="https://github.com/mablue/MariaRay/releases/latest">
+          <div><div class="dl-name">Linux · x64</div><div class="dl-desc">Debian/Ubuntu (.deb) / Portable</div></div>
+          <span class="dl-tag">.deb</span>
+        </a>
+        <a id="dlMac" class="dl-card" href="https://github.com/mablue/MariaRay/releases/latest">
+          <div><div class="dl-name">macOS · Apple Silicon</div><div class="dl-desc">Disk image (.dmg)</div></div>
+          <span class="dl-tag">.dmg</span>
+        </a>
+        <a id="dlIos" class="dl-card" href="https://github.com/mablue/MariaRay/releases/latest">
+          <div><div class="dl-name">iOS · Sideload</div><div class="dl-desc">Unsigned IPA (AltStore / Sideloadly)</div></div>
+          <span class="dl-tag">.ipa</span>
+        </a>
+      </div>
+    </section>
+
+    <section id="pricing">
+      <h2 class="sec-title" id="priceTitle">Simple, Transparent Access Pass</h2>
+      <p class="sec-sub" id="priceSub">Start with 7 free days + 5 bonus days for every invited friend (up to 60 days). Pay directly in crypto with zero middlemen.</p>
+      <div class="plan-grid">
+        <div class="plan-card">
+          <div class="pill cyan" id="p1Label">Monthly</div>
+          <div class="plan-price">$3</div>
+          <div class="plan-dur" id="p1Dur">30 days full access</div>
+        </div>
+        <div class="plan-card popular">
+          <div class="pill emerald" id="p2Label">3 Months · Popular</div>
+          <div class="plan-price">$8</div>
+          <div class="plan-dur" id="p2Dur">90 days full access</div>
+        </div>
+        <div class="plan-card">
+          <div class="pill violet" id="p3Label">Yearly</div>
+          <div class="plan-price">$25</div>
+          <div class="plan-dur" id="p3Dur">365 days full access</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="donate">
+      <h2 class="sec-title" id="donTitle">Voluntary Support & Donations</h2>
+      <p class="sec-sub" id="donSub">If MariaRay helps you, any voluntary tip supports ongoing development. Always double-check the matching network before sending.</p>
+      <div class="wallet-grid" id="walletGrid"></div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <p>MariaRay · <a href="https://github.com/mablue/MariaRay">GitHub</a> · <a href="https://github.com/mablue/MariaRay/releases">Releases</a> · <a href="https://github.com/mablue/MariaRay/issues">Issues</a></p>
+      <p style="margin-top:6px" id="footerNote">Direct distribution via GitHub Releases & Obtainium. Zero trackers.</p>
+    </div>
+  </footer>
+
+  <div class="lightbox" id="lightbox"><img id="lightboxImg" src="" alt="Preview" /></div>
+  <div class="toast" id="toast">Copied!</div>
+
+  <script>
+    const WALLETS = [
+      { coin: "USDT", net: "TON", addr: "UQD10WLrQXN104eQpEMXFHKmaWgJl3DbmrvA2kjeCTlTDIkA", color: "#34d399" },
+      { coin: "TON", net: "TON", addr: "UQD10WLrQXN104eQpEMXFHKmaWgJl3DbmrvA2kjeCTlTDIkA", color: "#22d3ee" },
+      { coin: "USDT", net: "TRC20", addr: "TN2fCJKg34AEXT2bdsxJLUi1CRR6Xpggqw", color: "#34d399" },
+      { coin: "USDT", net: "BEP20", addr: "0xdE91916EBa237A670aF03ff26b94942CFBf28131", color: "#34d399" },
+      { coin: "USDT", net: "Solana", addr: "4F67miRfSANrzLVVtf6Zasba5gYhbG96UdyefPHk3ohr", color: "#34d399" },
+      { coin: "SOL", net: "Solana", addr: "4F67miRfSANrzLVVtf6Zasba5gYhbG96UdyefPHk3ohr", color: "#8b5cf6" },
+      { coin: "LTC", net: "Litecoin", addr: "ltc1q6gqlqcnczmwr5h3wtachjdg8036kumhuw85mxr", color: "#60a5fa" },
+      { coin: "BTC", net: "Bitcoin", addr: "bc1q9v52uexfddc0e8l2t5jhsud5nmyldrpsdsu378", color: "#fbbf24" }
+    ];
+
+    const COPY = {
+      en: {
+        dir: "ltr",
+        pillTrial: "7-Day Free Trial · +5 Days / Invite",
+        pillLangs: "6 Languages · RTL & LTR",
+        pillDrain: "0% Idle Drain",
+        heroTitle: "Fast, Smart Access to AI & Dev Tools",
+        heroSub: "One-tap access optimizer for Gemini, Google AI Studio, Colab, Kaggle, OpenAI, and GitHub. No complex setup, no trackers, direct signed updates from GitHub Releases.",
+        ctaDownload: "Download APK (arm64)",
+        ctaObtainium: "Auto-Update via Obtainium",
+        ctaDonate: "Donate",
+        shotsTitle: "App Preview",
+        shotsSub: "Designed with Nebula Fuzzy Cortex glass UI for effortless daily use.",
+        cap1: "One-Tap Connection", cap2: "5-Ring Smart Discovery", cap3: "Live Status & LAN Share", cap4: "6 Languages & Privacy",
+        featTitle: "Why MariaRay?", featSub: "Built for developers, students, and everyday users facing regional restrictions.",
+        f1t: "One-Tap Start", f1d: "Tap once and automatically discover fast, low-latency routes with zero manual config.",
+        f2t: "5-Ring Local Learning", f2d: "Learns locally which sources and keywords perform best for your network.",
+        f3t: "Custom Tags (+K / -K)", f3d: "Boost preferred countries or services and automatically skip unwanted entries.",
+        f4t: "Live Service Checks", f4d: "Clear badges verify reachability for Gemini, AI Studio, Colab, Kaggle, OpenAI, and GitHub.",
+        f5t: "Zero Idle Drain", f5d: "Completely paused when disconnected — zero hidden background battery or data usage.",
+        f6t: "LAN Sharing & QR", f6d: "Share setups easily over local Wi-Fi / LAN with built-in QR tools.",
+        dlTitle: "Direct Download", dlSub: "Always download signed builds directly from GitHub Releases or use Obtainium for automatic updates.",
+        dlArm64Desc: "Modern Android phones (smallest & recommended)", dlTagRec: "Recommended",
+        dlUniDesc: "Works on all Android 8.0+ devices", dlArm32Desc: "Older 32-bit Android phones", dlX64Desc: "Emulators & Chromebooks",
+        priceTitle: "Simple, Transparent Access Pass", priceSub: "Start with 7 free days + 5 bonus days for every invited friend (up to 60 days). Pay directly in crypto with zero middlemen.",
+        p1Label: "Monthly", p1Dur: "30 days full access",
+        p2Label: "3 Months · Popular", p2Dur: "90 days full access",
+        p3Label: "Yearly", p3Dur: "365 days full access",
+        donTitle: "Voluntary Support & Donations", donSub: "If MariaRay helps you, any voluntary tip supports ongoing development. Always double-check the matching network before sending.",
+        copy: "Copy", copied: "Copied!"
+      },
+      fa: {
+        dir: "rtl",
+        pillTrial: "۷ روز تست رایگان · +۵ روز هدیه دعوت",
+        pillLangs: "۶ زبان · راست‌به‌چپ و چپ‌به‌راست",
+        pillDrain: "مصرف خاموش ۰٪",
+        heroTitle: "دسترسی سریع و ساده به هوش مصنوعی و ابزار برنامه‌نویسی",
+        heroSub: "ابزار تحریم‌شکن تک‌لمسی برای Gemini، Google AI Studio، Colab، Kaggle، OpenAI و GitHub؛ بدون تنظیمات پیچیده و با آپدیت مستقیم از GitHub Releases.",
+        ctaDownload: "دانلود APK (arm64)",
+        ctaObtainium: "آپدیت خودکار با Obtainium",
+        ctaDonate: "حمایت مالی",
+        shotsTitle: "تصاویر برنامه",
+        shotsSub: "طراحی مدرن و شیشه‌ای برای استفاده سریع و بدون دردسر روی گوشی.",
+        cap1: "اتصال با یک لمس", cap2: "کشف هوشمند ۵ حلقه‌ای", cap3: "وضعیت زنده و اشتراک LAN", cap4: "۶ زبان و حریم خصوصی",
+        featTitle: "چرا ماریا ری؟", featSub: "ساخته‌شده برای برنامه‌نویسان، دانشجویان و کاربران عادی.",
+        f1t: "شروع با یک دکمه", f1d: "بدون نیاز به دانش فنی، سریع‌ترین مسیر را خودکار پیدا و متصل می‌کند.",
+        f2t: "یادگیری محلی ۵ حلقه", f2d: "به‌صورت محلی یاد می‌گیرد کدام منابع و کلیدواژه‌ها روی اینترنت شما بهتر جواب می‌دهند.",
+        f3t: "تگ‌های اولویت (+K / -K)", f3d: "کشورها یا سرویس‌های دلخواه را جلو بیندازید و موارد اضافی را حذف کنید.",
+        f4t: "بررسی زنده سرویس‌ها", f4d: "نمایش واضح دسترسی به Gemini، AI Studio، Colab، Kaggle و GitHub.",
+        f5t: "مصرف باتری صفر در حالت خاموش", f5d: "وقتی قطع است هیچ فعالیت پس‌زمینه‌ای یا مصرف اینترنتی ندارد.",
+        f6t: "اشتراک‌گذاری LAN و QR", f6d: "انتقال آسان تنظیمات روی شبکه داخلی با کد QR.",
+        dlTitle: "دانلود مستقیم نسخه امضاشده", dlSub: "مستقیم از GitHub Releases دانلود کنید یا برای آپدیت خودکار لینک را در Obtainium اضافه کنید.",
+        dlArm64Desc: "اکثر گوشی‌های اندروید جدید (سبک و پیشنهادی)", dlTagRec: "پیشنهادی",
+        dlUniDesc: "سازگار با همه گوشی‌های اندروید ۸ به بالا", dlArm32Desc: "گوشی‌های قدیمی‌تر ۳۲ بیتی", dlX64Desc: "شبیه‌سازها و کروم‌بوک‌ها",
+        priceTitle: "اشتراک شفاف و مستقیم", priceSub: "۷ روز تست رایگان + ۵ روز هدیه برای هر دعوت دوست (تا ۶۰ روز). پرداخت مستقیم کریپتو بدون واسطه.",
+        p1Label: "ماهانه", p1Dur: "۳۰ روز دسترسی کامل",
+        p2Label: "۳ ماهه · محبوب", p2Dur: "۹۰ روز دسترسی کامل",
+        p3Label: "سالانه", p3Dur: "۳۶۵ روز دسترسی کامل",
+        donTitle: "حمایت داوطلبانه و دونیشن", donSub: "اگر ماریا ری برایتان مفید بوده با هر مبلغ دلخواه حمایت کنید. حتماً قبل از ارسال، شبکه را مطابق برچسب چک کنید.",
+        copy: "کپی", copied: "کپی شد!"
+      },
+      ar: {
+        dir: "rtl",
+        pillTrial: "تجربة مجانية 7 أيام · +5 أيام لكل دعوة",
+        pillLangs: "6 لغات · RTL و LTR",
+        pillDrain: "استهلاك خامل 0%",
+        heroTitle: "وصول سريع وذكي إلى أدوات الذكاء الاصطناعي والمطورين",
+        heroSub: "محسّن وصول بلمسة واحدة إلى Gemini وAI Studio وColab وKaggle وOpenAI وGitHub مباشرة عبر GitHub Releases.",
+        ctaDownload: "تحميل APK (arm64)",
+        ctaObtainium: "تحديث تلقائي عبر Obtainium",
+        ctaDonate: "دعم",
+        shotsTitle: "معاينة التطبيق", shotsSub: "واجهة زجاجية حديثة وسهلة الاستخدام يومياً.",
+        cap1: "اتصال بلمسة واحدة", cap2: "اكتشاف ذكي بخمس حلقات", cap3: "حالة مباشرة ومشاركة LAN", cap4: "6 لغات وخصوصية",
+        featTitle: "لماذا MariaRay؟", featSub: "مصمم للمطورين والطلاب والمستخدمين في المناطق المقيدة.",
+        f1t: "بدء بلمسة واحدة", f1d: "يعثر تلقائياً على أسرع مسار دون أي إعدادات معقدة.",
+        f2t: "تعلم محلي ذكي", f2d: "يتعلم محلياً أي المصادر والكلمات المفتاحية تعمل بأفضل أداء.",
+        f3t: "أولويات (+K / -K)", f3d: "رفع أولوية الدول أو الخدمات المفضلة واستبعاد غير المرغوب.",
+        f4t: "فحص مباشر للخدمات", f4d: "تحقق واضح من الوصول إلى Gemini وColab وGitHub والمزيد.",
+        f5t: "صفر استهلاك عند الإيقاف", f5d: "يتوقف بالكامل عند قطع الاتصال دون سحب بطارية أو بيانات.",
+        f6t: "مشاركة LAN وQR", f6d: "مشاركة الإعدادات بسهولة عبر الشبكة المحلية برمز QR.",
+        dlTitle: "التحميل المباشر", dlSub: "حمّل النسخ الموقعة مباشرة من GitHub Releases أو عبر Obtainium.",
+        dlArm64Desc: "هواتف أندرويد الحديثة (موصى به)", dlTagRec: "موصى به",
+        dlUniDesc: "يعمل على جميع أجهزة أندرويد 8.0+", dlArm32Desc: "الأجهزة الأقدم 32 بت", dlX64Desc: "المحاكيات وكروم بوك",
+        priceTitle: "خطة اشتراك بسيطة وشفافة", priceSub: "7 أيام مجانية + 5 أيام إضافية لكل صديق (حتى 60 يوماً).",
+        p1Label: "شهري", p1Dur: "30 يوماً وصول كامل",
+        p2Label: "3 أشهر · الأكثر طلباً", p2Dur: "90 يوماً وصول كامل",
+        p3Label: "سنوي", p3Dur: "365 يوماً وصول كامل",
+        donTitle: "الدعم التطوعي", donSub: "أي مساهمة اختيارية تساعد على استمرار التطوير. تحقق من الشبكة قبل الإرسال.",
+        copy: "نسخ", copied: "تم النسخ!"
+      },
+      tr: {
+        dir: "ltr",
+        pillTrial: "7 Gün Ücretsiz · Davete +5 Gün",
+        pillLangs: "6 Dil · RTL & LTR",
+        pillDrain: "Boşta %0 Tüketim",
+        heroTitle: "Yapay Zeka ve Geliştirici Araçlarına Hızlı Erişim",
+        heroSub: "Gemini, AI Studio, Colab, Kaggle, OpenAI ve GitHub için tek dokunuşla akıllı erişim. Doğrudan GitHub Releases güncellemeleri.",
+        ctaDownload: "APK İndir (arm64)", ctaObtainium: "Obtainium ile Oto-Güncelle", ctaDonate: "Destek Ol",
+        shotsTitle: "Uygulama Önizleme", shotsSub: "Modern karanlık cam arayüz.",
+        cap1: "Tek Dokunuş Bağlantı", cap2: "5 Halkalı Akıllı Keşif", cap3: "Canlı Durum & LAN", cap4: "6 Dil & Gizlilik",
+        featTitle: "Neden MariaRay?", featSub: "Bölgesel kısıtlamalar yaşayan geliştiriciler ve öğrenciler için.",
+        f1t: "Tek Dokunuş", f1d: "Manuel ayar olmadan hızlı rotaları otomatik bulur.",
+        f2t: "Yerel Öğrenme", f2d: "En iyi çalışan kaynakları cihazınızda öğrenir.",
+        f3t: "Etiketler (+K / -K)", f3d: "İstediğiniz bölge veya servisleri öne çıkarın.",
+        f4t: "Canlı Kontrol", f4d: "Gemini, AI Studio, Colab ve GitHub erişimini anında görün.",
+        f5t: "Sıfır Arka Plan", f5d: "Kapalıyken pil veya internet tüketmez.",
+        f6t: "LAN & QR Paylaşım", f6d: "Yerel Wi-Fi üzerinden QR kodla paylaşım.",
+        dlTitle: "Doğrudan İndir", dlSub: "İmzalı APK sürümleri doğrudan GitHub Releases üzerinden.",
+        dlArm64Desc: "Modern Android telefonlar (önerilen)", dlTagRec: "Önerilen",
+        dlUniDesc: "Tüm Android 8.0+ cihazlar", dlArm32Desc: "Eski 32-bit cihazlar", dlX64Desc: "Emülatörler",
+        priceTitle: "Şeffaf Erişim Paketleri", priceSub: "7 gün ücretsiz + her davete +5 gün (60 güne kadar).",
+        p1Label: "Aylık", p1Dur: "30 gün tam erişim",
+        p2Label: "3 Ay · Popüler", p2Dur: "90 gün tam erişim",
+        p3Label: "Yıllık", p3Dur: "365 gün tam erişim",
+        donTitle: "Gönüllü Destek", donSub: "Transfer öncesi ağ etiketini mutlaka kontrol edin.",
+        copy: "Kopyala", copied: "Kopyalandı!"
+      },
+      ru: {
+        dir: "ltr",
+        pillTrial: "7 дней бесплатно · +5 дней за друга",
+        pillLangs: "6 языков · RTL и LTR",
+        pillDrain: "0% расхода в простое",
+        heroTitle: "Быстрый доступ к ИИ и инструментам разработки",
+        heroSub: "Подключение в одно касание к Gemini, AI Studio, Colab, Kaggle, OpenAI и GitHub с прямыми обновлениями через GitHub Releases.",
+        ctaDownload: "Скачать APK (arm64)", ctaObtainium: "Автообновление в Obtainium", ctaDonate: "Поддержать",
+        shotsTitle: "Скриншоты", shotsSub: "Современный тёмный интерфейс с эффектом стекла.",
+        cap1: "Запуск в одно касание", cap2: "Умный поиск (5 колец)", cap3: "Статус и LAN/QR", cap4: "6 языков и приватность",
+        featTitle: "Почему MariaRay?", featSub: "Для разработчиков, студентов и всех пользователей.",
+        f1t: "Одно касание", f1d: "Автоматически находит быстрые маршруты без ручной настройки.",
+        f2t: "Локальное обучение", f2d: "Запоминает лучшие источники прямо на устройстве.",
+        f3t: "Теги (+K / -K)", f3d: "Повышайте приоритет нужных регионов и сервисов.",
+        f4t: "Проверка сервисов", f4d: "Показывает доступность Gemini, Colab, OpenAI и GitHub.",
+        f5t: "Ноль фона", f5d: "В отключённом состоянии не тратит батарею и трафик.",
+        f6t: "LAN и QR", f6d: "Удобный обмен настройками по Wi-Fi.",
+        dlTitle: "Прямая загрузка", dlSub: "Подписанные APK прямо из GitHub Releases.",
+        dlArm64Desc: "Современные смартфоны Android", dlTagRec: "Рекомендуем",
+        dlUniDesc: "Для всех устройств Android 8.0+", dlArm32Desc: "Старые 32-бит устройства", dlX64Desc: "Эмуляторы",
+        priceTitle: "Простые и прозрачные тарифы", priceSub: "7 дней бесплатно + 5 дней за приглашение (до 60 дней).",
+        p1Label: "Месяц", p1Dur: "30 дней полного доступа",
+        p2Label: "3 месяца · Хит", p2Dur: "90 дней полного доступа",
+        p3Label: "Год", p3Dur: "365 дней полного доступа",
+        donTitle: "Добровольная поддержка", donSub: "Обязательно проверяйте сеть перед переводом.",
+        copy: "Копировать", copied: "Скопировано!"
+      },
+      zh: {
+        dir: "ltr",
+        pillTrial: "7天免费试用 · 邀请好友+5天",
+        pillLangs: "6种语言 · RTL & LTR",
+        pillDrain: "待机 0% 耗电",
+        heroTitle: "一键畅享 AI 与开发者工具",
+        heroSub: "专为 Gemini、Google AI Studio、Colab、Kaggle、OpenAI 与 GitHub 打造的轻量级智能优化工具，直接从 GitHub Releases 获取更新。",
+        ctaDownload: "下载 APK (arm64)", ctaObtainium: "通过 Obtainium 自动更新", ctaDonate: "自愿支持",
+        shotsTitle: "应用预览", shotsSub: "深色玻璃拟态界面，简洁高效。",
+        cap1: "一键连接", cap2: "五环智能发现", cap3: "实时状态与局域网共享", cap4: "6种语言与隐私",
+        featTitle: "为什么选择 MariaRay？", featSub: "为开发者、学生与日常用户设计。",
+        f1t: "一键启动", f1d: "无需复杂配置，自动寻找低延迟线路。",
+        f2t: "本地智能学习", f2d: "在本地记住表现最优的来源与关键词。",
+        f3t: "自定义标签 (+K / -K)", f3d: "轻松置顶常用地区或服务并排除无效项。",
+        f4t: "实时连通检测", f4d: "清晰展示 Gemini、Colab、GitHub 等可用状态。",
+        f5t: "待机零消耗", f5d: "断开连接后完全静止，不消耗后台流量与电量。",
+        f6t: "局域网与二维码", f6d: "内置二维码工具，轻松共享配置。",
+        dlTitle: "直接下载", dlSub: "通过 GitHub Releases 下载签名 APK，或添加至 Obtainium 自动更新。",
+        dlArm64Desc: "现代安卓手机（推荐）", dlTagRec: "推荐",
+        dlUniDesc: "兼容所有 Android 8.0+ 设备", dlArm32Desc: "较旧的 32 位手机", dlX64Desc: "模拟器与 Chromebook",
+        priceTitle: "透明简单的方案", priceSub: "7 天免费试用 + 每邀请一位好友赠送 5 天（最高 60 天）。",
+        p1Label: "月付", p1Dur: "30 天完整使用",
+        p2Label: "季付 · 热门", p2Dur: "90 天完整使用",
+        p3Label: "年付", p3Dur: "365 天完整使用",
+        donTitle: "自愿捐赠支持", donSub: "转账前请务必核对所选网络与标签一致。",
+        copy: "复制", copied: "已复制！"
+      }
+    };
+
+    let currentLang = "en";
+    const toastEl = document.getElementById("toast");
+    let toastTimer;
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1800);
+    }
+
+    function renderWallets() {
+      const grid = document.getElementById("walletGrid");
+      grid.innerHTML = "";
+      const c = COPY[currentLang];
+      WALLETS.forEach(w => {
+        const card = document.createElement("div");
+        card.className = "wallet-card";
+        card.style.borderColor = w.color + "44";
+
+        const info = document.createElement("div");
+        info.className = "wallet-info";
+
+        const top = document.createElement("div");
+        top.className = "wallet-top";
+
+        const coin = document.createElement("span");
+        coin.className = "wallet-coin";
+        coin.textContent = w.coin;
+
+        const net = document.createElement("span");
+        net.className = "wallet-net";
+        net.style.color = w.color;
+        net.style.background = w.color + "22";
+        net.textContent = w.net;
+
+        top.appendChild(coin);
+        top.appendChild(net);
+
+        const addr = document.createElement("div");
+        addr.className = "wallet-addr";
+        addr.textContent = w.addr;
+
+        info.appendChild(top);
+        info.appendChild(addr);
+
+        const btn = document.createElement("button");
+        btn.className = "copy-btn";
+        btn.textContent = c.copy;
+        btn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(w.addr);
+            showToast(c.copied + " (" + w.coin + " · " + w.net + ")");
+          } catch {
+            showToast(w.addr);
+          }
+        });
+
+        card.appendChild(info);
+        card.appendChild(btn);
+        grid.appendChild(card);
+      });
+    }
+
+    function applyLang(lang) {
+      currentLang = COPY[lang] ? lang : "en";
+      const c = COPY[currentLang];
+      document.documentElement.lang = currentLang;
+      document.documentElement.dir = c.dir;
+      Object.keys(c).forEach(k => {
+        if (k === "dir" || k === "copy" || k === "copied") return;
+        const el = document.getElementById(k);
+        if (el) el.textContent = c[k];
+      });
+      document.querySelectorAll(".lang-btn").forEach(b => {
+        b.classList.toggle("active", b.dataset.lang === currentLang);
+      });
+      renderWallets();
+    }
+
+    document.querySelectorAll(".lang-btn").forEach(b => {
+      b.addEventListener("click", () => applyLang(b.dataset.lang));
+    });
+
+    // Screenshot lightbox
+    const lightbox = document.getElementById("lightbox");
+    const lightboxImg = document.getElementById("lightboxImg");
+    document.querySelectorAll(".shot-card").forEach(card => {
+      card.addEventListener("click", () => {
+        lightboxImg.src = card.dataset.img;
+        lightbox.classList.add("open");
+      });
+    });
+    lightbox.addEventListener("click", () => lightbox.classList.remove("open"));
+
+    // Auto-detect browser language
+    const browserLang = (navigator.language || "en").slice(0, 2).toLowerCase();
+    applyLang(COPY[browserLang] ? browserLang : "en");
+
+    // Fetch latest release APK links live from GitHub Releases API
+    fetch("https://api.github.com/repos/mablue/MariaRay/releases?per_page=1")
+      .then(r => r.ok ? r.json() : [])
+      .then(list => {
+        if (!Array.isArray(list) || list.length === 0) return;
+        const rel = list[0];
+        if (rel.name) {
+          document.getElementById("releaseMeta").textContent = "Latest: " + rel.name;
+        }
+        const assets = Array.isArray(rel.assets) ? rel.assets : [];
+        const findAsset = (part, ext) => {
+          const hit = assets.find(a =>
+            typeof a.name === "string" &&
+            a.name.includes(part) &&
+            a.name.endsWith(ext) &&
+            typeof a.browser_download_url === "string" &&
+            a.browser_download_url.startsWith("https://github.com/")
+          );
+          return hit ? hit.browser_download_url : null;
+        };
+        const map = {
+          primaryDownloadBtn: findAsset("arm64-v8a", ".apk"),
+          dlArm64: findAsset("arm64-v8a", ".apk"),
+          dlArm32: findAsset("armeabi-v7a", ".apk"),
+          dlX64: findAsset("x86_64", ".apk"),
+          dlWin: findAsset("windows-x64", ".msi") || findAsset("windows-x64", ".zip"),
+          dlLinux: findAsset("linux-x64", ".deb") || findAsset("linux-x64", ".tar.gz"),
+          dlMac: findAsset("macos-", ".dmg") || findAsset("macos-", ".zip"),
+          dlIos: findAsset("ios-unsigned", ".ipa")
+        };
+        Object.entries(map).forEach(([id, url]) => {
+          if (url) document.getElementById(id).href = url;
+        });
+      })
+      .catch(() => {});
+  </script>
+</body>
+</html>

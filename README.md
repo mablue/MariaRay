@@ -12,8 +12,14 @@
   <a href="https://github.com/mablue/MariaRay/releases/latest">
     <img src="https://img.shields.io/badge/Download-Latest%20APK-34D399?style=for-the-badge&logo=android&logoColor=060811" alt="Download Latest APK" />
   </a>
+  <a href="https://mablue.github.io/MariaRay/">
+    <img src="https://img.shields.io/badge/Website-Live%20Site-22D3EE?style=for-the-badge&labelColor=0E1528" alt="Website" />
+  </a>
+  <a href="obtainium://add/https://github.com/mablue/MariaRay">
+    <img src="https://img.shields.io/badge/Obtainium-Auto%20Update-8B5CF6?style=for-the-badge&labelColor=0E1528" alt="Obtainium Auto-Update" />
+  </a>
   <a href="https://github.com/mablue/MariaRay/releases">
-    <img src="https://img.shields.io/github/v/release/mablue/MariaRay?include_prereleases&style=for-the-badge&color=22D3EE&labelColor=0E1528" alt="Latest Release" />
+    <img src="https://img.shields.io/github/v/release/mablue/MariaRay?include_prereleases&style=for-the-badge&color=38BDF8&labelColor=0E1528" alt="Latest Release" />
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-8B5CF6?style=for-the-badge&logo=android&logoColor=white&labelColor=0E1528" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/Languages-6%20Global-F59E0B?style=for-the-badge&labelColor=0E1528" alt="6 Languages" />
@@ -62,15 +68,18 @@
 
 ## 📥 دانلود مستقیم | Download APKs
 
-آخرین نسخه امضاشده را همیشه از صفحه **[GitHub Releases](https://github.com/mablue/MariaRay/releases/latest)** دریافت کنید:
+آخرین نسخه امضاشده را از **[وب‌سایت MariaRay](https://mablue.github.io/MariaRay/)** یا صفحه **[GitHub Releases](https://github.com/mablue/MariaRay/releases/latest)** دریافت کنید (یا لینک را با **[Obtainium](obtainium://add/https://github.com/mablue/MariaRay)** برای آپدیت خودکار اضافه کنید):
 
-| فایل (File) | مناسب برای (Best For) |
+| فایل (File) | پلتفرم / مناسب برای (Platform / Best For) |
 | :--- | :--- |
-| **`mariaray-*-arm64-v8a.apk`** | ⭐ اکثر گوشی‌های اندروید جدید (پیشنهادی / سبک‌تر) |
-| **`mariaray-*-armeabi-v7a.apk`** | گوشی‌های اندروید قدیمی‌تر (۳۲ بیتی) |
-| **`mariaray-*-x86_64.apk`** | شبیه‌سازها و کروم‌بوک‌ها |
-| **`mariaray-*-universal.apk`** | نسخه کامل و سازگار با همه دستگاه‌ها |
-| **`SHA256SUMS.txt`** | بررسی اصالت و سلامت فایل‌های دانلودی |
+| **`mariaray-*-arm64-v8a.apk`** | ⭐ **Android** — اکثر گوشی‌های جدید (سبک و پیشنهادی) |
+| **`mariaray-*-armeabi-v7a.apk`** | **Android** — گوشی‌های قدیمی‌تر ۳۲ بیتی |
+| **`mariaray-*-x86_64.apk`** | **Android** — شبیه‌سازها و کروم‌بوک‌ها |
+| **`mariaray-*-windows-x64.msi` / `.zip`** | **Windows** — نصاب و نسخه پرتابل |
+| **`mariaray-*-linux-x64.deb` / `.tar.gz`** | **Linux** — پکیج دبیان/اوبونتو و آرشیو پرتابل |
+| **`mariaray-*-macos-*.dmg` / `.app.zip`** | **macOS** — فایل نصاب مک |
+| **`mariaray-*-ios-unsigned.ipa`** | **iOS** — قابل نصب با AltStore / Sideloadly |
+| **`SHA256SUMS.txt`** | بررسی اصالت و سلامت تمام فایل‌ها |
 
 ---
 
@@ -158,7 +167,7 @@ MariaRay is designed as a **regional-restriction / anti-sanction helper** to imp
 
 <div align="center">
 
-<sub><i>For technical architecture and developer notes, see <a href="HANDOFF.md">HANDOFF.md</a></i></sub>
+<sub><i>For technical architecture see <a href="HANDOFF.md">HANDOFF.md</a> · For launch posts &amp; growth playbook see <a href="marketing/LAUNCH_KIT.md">LAUNCH_KIT.md</a></i></sub>
 
 <br />
 

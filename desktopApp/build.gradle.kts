@@ -65,16 +65,22 @@ compose.desktop {
                 upgradeUuid = "8B27E9B4-8A41-4A10-9F53-3288C6D1A2B4"
                 perUserInstall = true
                 shortcut = true
+                val winIcon = project.file("icons/icon.ico")
+                if (winIcon.exists()) iconFile.set(winIcon)
             }
             linux {
                 packageName = "mariaray"
                 debMaintainer = "mariaray@users.noreply.github.com"
                 menuGroup = "Network"
                 appCategory = "Network"
+                val linuxIcon = project.file("icons/icon.png")
+                if (linuxIcon.exists()) iconFile.set(linuxIcon)
             }
             macOS {
                 bundleID = "com.mariaray.desktop"
                 appCategory = "public.app-category.utilities"
+                val macIcon = project.file("icons/icon.icns")
+                if (macIcon.exists()) iconFile.set(macIcon)
             }
         }
     }

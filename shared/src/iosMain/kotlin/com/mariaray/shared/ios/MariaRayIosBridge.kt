@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Share
@@ -62,6 +63,8 @@ import com.mariaray.shared.model.RoutingMode
 import com.mariaray.shared.parser.UnifiedConfigParser
 import com.mariaray.shared.theme.MariaColors
 import com.mariaray.shared.theme.MariaRaySharedTheme
+import com.mariaray.shared.ui.SharedDonateSection
+import com.mariaray.shared.ui.sharedDonationCopyFor
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import platform.UIKit.UIViewController
@@ -129,6 +132,8 @@ fun MainViewController(
         val proxies = remember { mutableStateListOf<ParsedProxy>() }
         var selectedFp by remember { mutableStateOf<String?>(null) }
         var connectedLocal by remember { mutableStateOf(isTunnelConnectedProvider()) }
+        var showDonate by remember { mutableStateOf(false) }
+        val donateCopy = remember(language) { sharedDonationCopyFor(language) }
 
         CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
             Scaffold(
@@ -163,6 +168,16 @@ fun MainViewController(
                             }
                             Row {
                                 IconButton(
+                                    onClick = { showDonate = !showDonate },
+                                    modifier = Modifier.testTag("ios_donate_toggle")
+                                ) {
+                                    Icon(
+                                        Icons.Default.Favorite,
+                                        contentDescription = donateCopy.navLabel,
+                                        tint = if (showDonate) MariaColors.EmeraldSignal else MariaColors.LuminousCyan
+                                    )
+                                }
+                                IconButton(
                                     onClick = {
                                         val nextIdx = (AppLanguage.entries.indexOf(language) + 1) % AppLanguage.entries.size
                                         language = AppLanguage.entries[nextIdx]
@@ -182,6 +197,18 @@ fun MainViewController(
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    if (showDonate) {
+                        item {
+                            SharedDonateSection(
+                                language = language,
+                                onCopyText = { payload, msg ->
+                                    onShareText(payload)
+                                    statusBanner = msg
+                                }
+                            )
                         }
                     }
 

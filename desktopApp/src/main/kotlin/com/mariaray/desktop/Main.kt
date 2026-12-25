@@ -13,9 +13,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Public
@@ -60,6 +64,8 @@ import com.mariaray.shared.i18n.stringsFor
 import com.mariaray.shared.qr.JvmQrGenerator
 import com.mariaray.shared.theme.MariaColors
 import com.mariaray.shared.theme.MariaRaySharedTheme
+import com.mariaray.shared.ui.SharedDonateSection
+import com.mariaray.shared.ui.sharedDonationCopyFor
 
 fun main() {
     val controller = DesktopController()
@@ -73,7 +79,7 @@ fun main() {
                 controller.shutdown()
                 exitApplication()
             },
-            title = "MariaRay Multiplatform",
+            title = "MariaRay",
             state = WindowState(size = DpSize(1180.dp, 780.dp))
         ) {
             DisposableEffect(Unit) {
@@ -109,11 +115,13 @@ fun MariaRayDesktopApp(controller: DesktopController) {
                         modifier = Modifier.fillMaxHeight()
                     ) {
                         Spacer(Modifier.height(16.dp))
+                        val donateCopy = remember(lang) { sharedDonationCopyFor(lang) }
                         val navItems = listOf(
                             Triple(DesktopTab.HOME, strings.navHome, Icons.Default.Home),
                             Triple(DesktopTab.PROXIES, strings.navProxies, Icons.Default.Public),
                             Triple(DesktopTab.MESH, strings.navMesh, Icons.Default.Hub),
                             Triple(DesktopTab.DISCOVER, strings.navDiscover, Icons.Default.Explore),
+                            Triple(DesktopTab.DONATE, donateCopy.navLabel, Icons.Default.Favorite),
                             Triple(DesktopTab.SETTINGS, strings.navSettings, Icons.Default.Settings)
                         )
                         navItems.forEach { (tab, label, icon) ->
@@ -140,6 +148,17 @@ fun MariaRayDesktopApp(controller: DesktopController) {
                             DesktopTab.PROXIES -> DesktopProxiesScreen(state, strings, controller, onCopy) { t, v -> qrDialogData = t to v }
                             DesktopTab.MESH -> DesktopMeshScreen(state, strings, controller, onCopy) { t, v -> qrDialogData = t to v }
                             DesktopTab.DISCOVER -> DesktopDiscoverScreen(state, strings, controller)
+                            DesktopTab.DONATE -> Box(
+                                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+                                contentAlignment = Alignment.TopCenter
+                            ) {
+                                SharedDonateSection(
+                                    language = lang,
+                                    onCopyText = onCopy,
+                                    onShowQr = { t, v -> qrDialogData = t to v },
+                                    modifier = Modifier.widthIn(max = 680.dp)
+                                )
+                            }
                             DesktopTab.SETTINGS -> DesktopSettingsScreen(state, strings, controller)
                         }
                     }

@@ -54,7 +54,8 @@ enum class DesktopTab {
     PROXIES,
     MESH,
     DISCOVER,
-    SETTINGS
+    SETTINGS,
+    DONATE
 }
 
 data class DesktopUiState(
