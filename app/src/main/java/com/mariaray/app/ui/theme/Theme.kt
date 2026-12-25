@@ -1,11 +1,13 @@
 package com.mariaray.app.ui.theme
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -16,18 +18,52 @@ import androidx.compose.ui.unit.sp
 import com.mariaray.app.R
 
 object MariaColors {
-    val ObsidianBg = Color(0xFF090C16)
-    val SurfaceNavy = Color(0xFF12172A)
-    val SurfaceElevated = Color(0xFF1A213B)
-    val BorderHairline = Color(0xFF263052)
-    val ElectricViolet = Color(0xFF7C5CFF)
+    // Deep velvet cosmic void base
+    val ObsidianBg = Color(0xFF060811)
+    // Solid elevated surfaces (guaranteed legibility for AlertDialogs & DropdownMenus)
+    val SurfaceNavy = Color(0xFF0E1426)
+    val SurfaceElevated = Color(0xFF17203A)
+    // Frosted translucent fuzzy glass surfaces (let live nebula aura glow subtly behind cards)
+    val GlassSurface = Color(0xBF0E1528)
+    val GlassElevated = Color(0xCC17213C)
+    val GlassDock = Color(0xD90B1020)
+
+    // Luminous hairline borders & specular highlights
+    val BorderHairline = Color(0xFF28365C)
+    val SpecularRim = Color(0xFF4F6AA8)
+
+    // Bioluminescent Fuzzy Cortex Palette
+    val ElectricViolet = Color(0xFF8B5CF6)
     val LuminousCyan = Color(0xFF22D3EE)
-    val EmeraldSignal = Color(0xFF10B981)
-    val AmberWarn = Color(0xFFF59E0B)
-    val CoralError = Color(0xFFEF4444)
-    val InkPrimary = Color(0xFFF1F5F9)
-    val InkSecondary = Color(0xFF94A3B8)
-    val InkMuted = Color(0xFF64748B)
+    val EmeraldSignal = Color(0xFF34D399)
+    val AmberWarn = Color(0xFFFBBF24)
+    val KeywordRose = Color(0xFFF472B6)
+    val CoralError = Color(0xFFFB7185)
+
+    // High-contrast ink tokens
+    val InkPrimary = Color(0xFFF8FAFC)
+    val InkSecondary = Color(0xFF9EB0CC)
+    val InkMuted = Color(0xFF6B7F9E)
+
+    /** Diagonal specular crystal border for floating fuzzy glass cards. */
+    fun glassBorderBrush(accent: Color = LuminousCyan, strength: Float = 0.42f): Brush =
+        Brush.linearGradient(
+            colors = listOf(
+                accent.copy(alpha = strength),
+                SpecularRim.copy(alpha = strength * 0.45f),
+                BorderHairline.copy(alpha = 0.55f)
+            ),
+            start = Offset.Zero,
+            end = Offset(600f, 360f)
+        )
+
+    /** Signature neural violet-to-cyan-to-emerald gradient. */
+    fun neuralGradient(alpha: Float = 1f): Brush = Brush.linearGradient(
+        colors = listOf(
+            ElectricViolet.copy(alpha = alpha),
+            LuminousCyan.copy(alpha = alpha)
+        )
+    )
 }
 
 val SpaceGroteskFamily = FontFamily(Font(R.font.space_grotesk, FontWeight.Normal))
@@ -37,14 +73,14 @@ val JetBrainsMonoFamily = FontFamily(Font(R.font.jetbrains_mono, FontWeight.Norm
 private val MariaDarkColorScheme = darkColorScheme(
     primary = MariaColors.ElectricViolet,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFF292154),
-    onPrimaryContainer = Color(0xFFE5DEFF),
+    primaryContainer = Color(0xFF2B1F5C),
+    onPrimaryContainer = Color(0xFFEDE9FE),
     secondary = MariaColors.LuminousCyan,
     onSecondary = Color(0xFF04222B),
-    secondaryContainer = Color(0xFF103142),
-    onSecondaryContainer = Color(0xFFB5F4FF),
+    secondaryContainer = Color(0xFF0E3245),
+    onSecondaryContainer = Color(0xFFCFFAFE),
     tertiary = MariaColors.EmeraldSignal,
-    onTertiary = Color(0xFF032318),
+    onTertiary = Color(0xFF022C22),
     background = MariaColors.ObsidianBg,
     onBackground = MariaColors.InkPrimary,
     surface = MariaColors.SurfaceNavy,
@@ -68,7 +104,8 @@ val MariaTypography = Typography(
         fontFamily = SpaceGroteskFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 22.sp,
-        lineHeight = 28.sp
+        lineHeight = 28.sp,
+        letterSpacing = (-0.2).sp
     ),
     titleMedium = TextStyle(
         fontFamily = SpaceGroteskFamily,
@@ -103,9 +140,9 @@ val MariaTypography = Typography(
 )
 
 val MariaShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(24.dp)
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(26.dp)
 )
 
 @Composable

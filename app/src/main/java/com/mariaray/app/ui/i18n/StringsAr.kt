@@ -289,5 +289,23 @@ val ArStrings = AppStrings(
         DesyncMode.TLS_SNI_SPLIT to "SNI",
         DesyncMode.MULTI_FRAGMENT to "تجزئة",
         DesyncMode.AGGRESSIVE_JITTER to "اهتزاز"
-    )
+    ),
+    fuzzyTitle = "العقل الضبابي ٥ حلقات",
+    fuzzyCoreLoopActive = "حلقة النواة نشطة • تعلم حي",
+    fuzzyExploringOutward = "استكشاف خارجي • تجميع للنواة",
+    fuzzyIdleZeroDrain = "خامل • بلا استهلاك بالخلفية",
+    fuzzyTargetKeywordsTitle = "كلمات أولوية الاسم (K)",
+    fuzzyBlacklistTitle = "الكلمات المستبعدة (-K)",
+    fuzzyIncludeTab = "أولوية",
+    fuzzyExcludeTab = "استبعاد",
+    fuzzyIncludeHint = "مثال: de, gemini, vip",
+    fuzzyExcludeHint = "مثال: expired, test, cn",
+    fuzzyLearnedLabel = "متعلَّم:",
+    fuzzyRingEmptyHint = "لا بيانات بعد؛ ستمتلئ بعد الاتصال.",
+    fuzzyRingCoreTitle = "نواة البروكسي (P)",
+    fuzzyRingAlgoTitle = "الخوارزميات (A)",
+    fuzzyRingSourceTitle = "المصادر (S)",
+    fuzzyRingQueryTitle = "الاستعلامات (Q)",
+    fuzzyEvolveQueriesDesc = "توليد استعلامات ضبابية جديدة",
+    fuzzyRingQueryEvolvedFmt = "الاستعلامات (Q) • +%d ✦"
 )

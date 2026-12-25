@@ -13,12 +13,19 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
@@ -72,6 +79,7 @@ import com.mariaray.app.ui.screens.HomeScreen
 import com.mariaray.app.ui.screens.MeshScreen
 import com.mariaray.app.ui.screens.ProxiesScreen
 import com.mariaray.app.ui.screens.SettingsDiagnosticsScreen
+import com.mariaray.app.ui.components.FuzzyAuraBackground
 import com.mariaray.app.ui.theme.MariaColors
 import com.mariaray.app.ui.theme.MariaRayTheme
 import kotlinx.serialization.Serializable
@@ -164,6 +172,7 @@ fun MariaRayApp(
     val isReranking by vm.isReranking.collectAsStateWithLifecycle()
     val meshSelfTestReport by vm.meshSelfTestReport.collectAsStateWithLifecycle()
     val isRunningMeshTest by vm.isRunningMeshTest.collectAsStateWithLifecycle()
+    val fuzzyCircle by vm.fuzzyCircle.collectAsStateWithLifecycle()
 
     var pendingNodeConnectId by remember { mutableStateOf<String?>(null) }
     var pendingBridgeConnectId by remember { mutableStateOf<String?>(null) }
@@ -256,39 +265,70 @@ fun MariaRayApp(
             NavTab(SettingsRoute, str.navSettings, Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
         )
 
+        val isConnected = progress.stage == com.mariaray.app.data.model.ConnectionStage.CONNECTED
+        val isError = progress.stage == com.mariaray.app.data.model.ConnectionStage.ERROR
+        val isWorking = progress.stage != com.mariaray.app.data.model.ConnectionStage.IDLE && !isConnected && !isError
+
+        FuzzyAuraBackground(
+            isConnected = isConnected,
+            isWorking = isWorking,
+            isError = isError,
+            focusAngleDeg = fuzzyCircle.focusAngleDeg
+        ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavRail = maxWidth >= 600.dp
 
             Scaffold(
-            containerColor = MariaColors.ObsidianBg,
+            containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
                 if (!useNavRail) {
-                    NavigationBar(
-                        containerColor = MariaColors.SurfaceNavy,
-                        contentColor = MariaColors.InkPrimary
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        tabs.forEach { tab ->
-                            val selected = currentDest?.hasRoute(tab.route::class) == true
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateTab(tab.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label
-                                    )
-                                },
-                                label = { Text(tab.label) },
-                                modifier = Modifier.testTag(tab.tag),
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MariaColors.LuminousCyan,
-                                    selectedTextColor = MariaColors.LuminousCyan,
-                                    indicatorColor = MariaColors.ElectricViolet.copy(alpha = 0.24f),
-                                    unselectedIconColor = MariaColors.InkSecondary,
-                                    unselectedTextColor = MariaColors.InkSecondary
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = MariaColors.GlassDock,
+                            border = BorderStroke(
+                                1.dp,
+                                MariaColors.glassBorderBrush(
+                                    accent = if (isConnected) MariaColors.EmeraldSignal else MariaColors.LuminousCyan,
+                                    strength = if (isConnected) 0.55f else 0.36f
                                 )
-                            )
+                            ),
+                            shadowElevation = 10.dp
+                        ) {
+                            NavigationBar(
+                                containerColor = Color.Transparent,
+                                contentColor = MariaColors.InkPrimary,
+                                windowInsets = WindowInsets(0, 0, 0, 0)
+                            ) {
+                                tabs.forEach { tab ->
+                                    val selected = currentDest?.hasRoute(tab.route::class) == true
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { navigateTab(tab.route) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.label
+                                            )
+                                        },
+                                        label = { Text(tab.label) },
+                                        modifier = Modifier.testTag(tab.tag),
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = if (isConnected) MariaColors.EmeraldSignal else MariaColors.LuminousCyan,
+                                            selectedTextColor = if (isConnected) MariaColors.EmeraldSignal else MariaColors.LuminousCyan,
+                                            indicatorColor = (if (isConnected) MariaColors.EmeraldSignal else MariaColors.ElectricViolet).copy(alpha = 0.24f),
+                                            unselectedIconColor = MariaColors.InkSecondary,
+                                            unselectedTextColor = MariaColors.InkSecondary
+                                        )
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -301,7 +341,7 @@ fun MariaRayApp(
             ) {
                 if (useNavRail) {
                     NavigationRail(
-                        containerColor = MariaColors.SurfaceNavy,
+                        containerColor = MariaColors.GlassDock,
                         contentColor = MariaColors.InkPrimary
                     ) {
                         tabs.forEach { tab ->
@@ -318,9 +358,9 @@ fun MariaRayApp(
                                 label = { Text(tab.label) },
                                 modifier = Modifier.testTag(tab.tag),
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MariaColors.LuminousCyan,
-                                    selectedTextColor = MariaColors.LuminousCyan,
-                                    indicatorColor = MariaColors.ElectricViolet.copy(alpha = 0.24f),
+                                    selectedIconColor = if (isConnected) MariaColors.EmeraldSignal else MariaColors.LuminousCyan,
+                                    selectedTextColor = if (isConnected) MariaColors.EmeraldSignal else MariaColors.LuminousCyan,
+                                    indicatorColor = (if (isConnected) MariaColors.EmeraldSignal else MariaColors.ElectricViolet).copy(alpha = 0.24f),
                                     unselectedIconColor = MariaColors.InkSecondary,
                                     unselectedTextColor = MariaColors.InkSecondary
                                 )
@@ -344,6 +384,7 @@ fun MariaRayApp(
                             totalProxyCount = proxies.size,
                             sourceCount = sources.count { it.enabled },
                             coreCaps = coreCaps,
+                            fuzzyCircle = fuzzyCircle,
                             currentLanguage = settings.appLanguage,
                             onSetLanguage = vm::setAppLanguage,
                             onMainActionClick = {
@@ -451,6 +492,18 @@ fun MariaRayApp(
                             deviceCode = deviceCode,
                             ghStatus = ghStatus,
                             verifiedCount = proxies.count { it.isVerified },
+                            fuzzyCircle = fuzzyCircle,
+                            isConnectedOrActive = progress.stage != com.mariaray.app.data.model.ConnectionStage.IDLE && progress.stage != com.mariaray.app.data.model.ConnectionStage.ERROR,
+                            onResetFuzzyCircle = vm::resetFuzzyCircle,
+                            onEvolveFuzzyQueries = vm::evolveFuzzyQueries,
+                            onAddFuzzyKeyword = vm::addFuzzyKeyword,
+                            onToggleFuzzyKeyword = vm::toggleFuzzyKeyword,
+                            onRemoveFuzzyKeyword = vm::removeFuzzyKeyword,
+                            onClearFuzzyKeywords = vm::clearFuzzyKeywords,
+                            onAddFuzzyExcludedKeyword = vm::addFuzzyExcludedKeyword,
+                            onToggleFuzzyExcludedKeyword = vm::toggleFuzzyExcludedKeyword,
+                            onRemoveFuzzyExcludedKeyword = vm::removeFuzzyExcludedKeyword,
+                            onClearFuzzyExcludedKeywords = vm::clearFuzzyExcludedKeywords,
                             onImportInput = vm::importRawInput,
                             onRunSearch = vm::runAdvancedSearch,
                             onAddSource = vm::addSource,
@@ -525,6 +578,7 @@ fun MariaRayApp(
                 onClear = vm::clearAllDiagnostics,
                 onDismiss = { showLiveDebug = false }
             )
+        }
         }
         }
     }

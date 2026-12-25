@@ -55,6 +55,14 @@ enum class SanctionedService(
         expectedTokens = listOf("aistudio", "makersuite", "accounts.google", "<html", "<!doctype"),
         acceptedCodes = 200..399
     ),
+    ANTIGRAVITY(
+        id = "antigravity",
+        displayName = "Antigravity",
+        shortBadge = "AG",
+        probeUrl = "https://antigravity.google/",
+        expectedTokens = listOf("antigravity", "google", "<html", "<!doctype"),
+        acceptedCodes = 200..399
+    ),
     COLAB(
         id = "colab",
         displayName = "Colab",

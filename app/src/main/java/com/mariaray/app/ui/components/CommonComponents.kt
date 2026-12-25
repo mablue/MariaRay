@@ -17,6 +17,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +56,7 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartToy
@@ -66,7 +69,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -151,17 +156,21 @@ fun CircularConnectRing(
 
     Box(
         modifier = modifier
-            .size(216.dp)
+            .size(226.dp)
             .scale(scale),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val radius = size.minDimension / 2f
-            // Ambient glow halo
+            val dashOuter = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(18f, 14f), 0f)
+            val dashInner = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6f, 10f), 0f)
+
+            // Outer multi-harmonic fuzzy bioluminescent nebula halo
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        ringColor.copy(alpha = if (isConnected || isWorking) pulseAlpha else 0.22f),
+                        ringColor.copy(alpha = if (isConnected || isWorking) pulseAlpha * 0.95f else 0.26f),
+                        MariaColors.ElectricViolet.copy(alpha = if (isConnected || isWorking) 0.14f else 0.10f),
                         Color.Transparent
                     ),
                     center = center,
@@ -170,11 +179,29 @@ fun CircularConnectRing(
                 radius = radius
             )
 
-            // Outer track
+            // Outer segmented orbital shell (echoing Fuzzy Brain Q-ring)
+            rotate(if (isWorking) spinAngle * 0.55f else if (isConnected) spinAngle * 0.25f else 18f) {
+                drawCircle(
+                    color = ringColor.copy(alpha = if (isConnected || isWorking) 0.42f else 0.26f),
+                    radius = radius - 6.dp.toPx(),
+                    style = Stroke(width = 1.6.dp.toPx(), pathEffect = dashOuter)
+                )
+            }
+
+            // Inner micro-harmonic dashed ring (counter-rotating)
+            rotate(if (isWorking) -spinAngle else if (isConnected) -spinAngle * 0.4f else -24f) {
+                drawCircle(
+                    color = MariaColors.KeywordRose.copy(alpha = if (isWorking) 0.45f else 0.16f),
+                    radius = radius - 26.dp.toPx(),
+                    style = Stroke(width = 1.2.dp.toPx(), pathEffect = dashInner)
+                )
+            }
+
+            // Crisp base energy track
             drawCircle(
-                color = MariaColors.BorderHairline.copy(alpha = 0.7f),
-                radius = radius - 14.dp.toPx(),
-                style = Stroke(width = 6.dp.toPx())
+                color = MariaColors.SpecularRim.copy(alpha = 0.28f),
+                radius = radius - 16.dp.toPx(),
+                style = Stroke(width = 5.dp.toPx())
             )
 
             // Animated sweep arc when discovering/filtering
@@ -185,55 +212,85 @@ fun CircularConnectRing(
                             colors = listOf(
                                 Color.Transparent,
                                 MariaColors.ElectricViolet,
+                                MariaColors.KeywordRose,
                                 MariaColors.LuminousCyan
                             )
                         ),
                         startAngle = 0f,
-                        sweepAngle = 240f,
+                        sweepAngle = 250f,
                         useCenter = false,
-                        topLeft = Offset(14.dp.toPx(), 14.dp.toPx()),
+                        topLeft = Offset(16.dp.toPx(), 16.dp.toPx()),
                         size = androidx.compose.ui.geometry.Size(
-                            size.width - 28.dp.toPx(),
-                            size.height - 28.dp.toPx()
+                            size.width - 32.dp.toPx(),
+                            size.height - 32.dp.toPx()
                         ),
-                        style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
+                        style = Stroke(width = 6.5.dp.toPx(), cap = StrokeCap.Round)
                     )
                 }
             } else if (isConnected) {
-                drawCircle(
-                    color = MariaColors.EmeraldSignal,
-                    radius = radius - 14.dp.toPx(),
-                    style = Stroke(width = 7.dp.toPx())
-                )
+                rotate(spinAngle * 0.3f) {
+                    drawArc(
+                        brush = Brush.sweepGradient(
+                            colors = listOf(
+                                MariaColors.EmeraldSignal,
+                                MariaColors.LuminousCyan,
+                                MariaColors.EmeraldSignal
+                            )
+                        ),
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = Offset(16.dp.toPx(), 16.dp.toPx()),
+                        size = androidx.compose.ui.geometry.Size(
+                            size.width - 32.dp.toPx(),
+                            size.height - 32.dp.toPx()
+                        ),
+                        style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
             } else if (progressFraction > 0f) {
                 drawArc(
-                    color = ringColor,
+                    brush = Brush.sweepGradient(
+                        colors = listOf(MariaColors.ElectricViolet, ringColor)
+                    ),
                     startAngle = -90f,
                     sweepAngle = 360f * progressFraction.coerceIn(0f, 1f),
                     useCenter = false,
-                    topLeft = Offset(14.dp.toPx(), 14.dp.toPx()),
+                    topLeft = Offset(16.dp.toPx(), 16.dp.toPx()),
                     size = androidx.compose.ui.geometry.Size(
-                        size.width - 28.dp.toPx(),
-                        size.height - 28.dp.toPx()
+                        size.width - 32.dp.toPx(),
+                        size.height - 32.dp.toPx()
                     ),
-                    style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(width = 6.5.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
         }
 
         Surface(
             modifier = Modifier
-                .size(152.dp)
+                .size(148.dp)
                 .clip(CircleShape)
                 .testTag("home_connect_button")
                 .clickable(onClick = onClick),
             shape = CircleShape,
-            color = MariaColors.SurfaceElevated,
-            border = BorderStroke(1.5.dp, ringColor.copy(alpha = 0.65f)),
-            tonalElevation = 8.dp
+            color = MariaColors.GlassElevated,
+            border = BorderStroke(
+                1.5.dp,
+                MariaColors.glassBorderBrush(accent = ringColor, strength = if (isConnected || isWorking) 0.90f else 0.58f)
+            ),
+            shadowElevation = 12.dp
         ) {
             Column(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                ringColor.copy(alpha = if (isConnected || isWorking) 0.22f else 0.14f),
+                                Color.Transparent
+                            )
+                        )
+                    ),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -281,6 +338,7 @@ fun CircularConnectRing(
 fun serviceIcon(service: SanctionedService): ImageVector = when (service) {
     SanctionedService.GEMINI -> Icons.Rounded.AutoAwesome
     SanctionedService.AI_STUDIO -> Icons.Rounded.SmartToy
+    SanctionedService.ANTIGRAVITY -> Icons.Rounded.RocketLaunch
     SanctionedService.COLAB -> Icons.Rounded.Science
     SanctionedService.KAGGLE -> Icons.Rounded.Insights
     SanctionedService.HUGGINGFACE -> Icons.Rounded.Psychology
@@ -308,8 +366,11 @@ fun serviceIcon(service: SanctionedService): ImageVector = when (service) {
 fun ServiceReachabilityBadges(
     serviceMap: Map<SanctionedService, ServiceStatus>,
     showUnknownPlaceholder: Boolean = false,
+    compactSingleLine: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    var expanded by remember(compactSingleLine) { mutableStateOf(!compactSingleLine) }
+
     val items = if (serviceMap.isNotEmpty()) {
         SanctionedService.entries.mapNotNull { svc ->
             val st = serviceMap[svc] ?: return@mapNotNull null
@@ -330,50 +391,110 @@ fun ServiceReachabilityBadges(
     }
 
     val sortedItems = items.sortedByDescending { it.second == ServiceStatus.ACCESSIBLE }
+    val unlockedCount = sortedItems.count { it.second == ServiceStatus.ACCESSIBLE }
 
-    FlowRow(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        sortedItems.forEach { (service, status) ->
-            val unlocked = status == ServiceStatus.ACCESSIBLE
-            val bg = if (unlocked) MariaColors.EmeraldSignal.copy(alpha = 0.14f)
-            else MariaColors.CoralError.copy(alpha = 0.10f)
-            val border = if (unlocked) MariaColors.EmeraldSignal.copy(alpha = 0.45f)
-            else MariaColors.CoralError.copy(alpha = 0.25f)
-            val tint = if (unlocked) MariaColors.EmeraldSignal else MariaColors.InkMuted
+    val renderChip: @Composable (SanctionedService, ServiceStatus) -> Unit = { service, status ->
+        val unlocked = status == ServiceStatus.ACCESSIBLE
+        val bg = if (unlocked) MariaColors.EmeraldSignal.copy(alpha = 0.14f)
+        else MariaColors.CoralError.copy(alpha = 0.10f)
+        val border = if (unlocked) MariaColors.EmeraldSignal.copy(alpha = 0.42f)
+        else MariaColors.CoralError.copy(alpha = 0.24f)
+        val tint = if (unlocked) MariaColors.EmeraldSignal else MariaColors.InkMuted
 
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = bg,
-                border = BorderStroke(1.dp, border)
+        Surface(
+            shape = RoundedCornerShape(7.dp),
+            color = bg,
+            border = BorderStroke(1.dp, border)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Icon(
+                    imageVector = serviceIcon(service),
+                    contentDescription = "${service.displayName} ${if (unlocked) "accessible" else "blocked"}",
+                    tint = tint,
+                    modifier = Modifier.size(12.dp)
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    text = service.shortBadge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (unlocked) MariaColors.InkPrimary else MariaColors.InkMuted,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                if (unlocked) {
+                    Spacer(Modifier.width(2.dp))
                     Icon(
-                        imageVector = serviceIcon(service),
-                        contentDescription = "${service.displayName} ${if (unlocked) "accessible" else "blocked"}",
-                        tint = tint,
-                        modifier = Modifier.size(13.dp)
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = MariaColors.EmeraldSignal,
+                        modifier = Modifier.size(10.dp)
                     )
-                    Spacer(Modifier.width(4.dp))
+                }
+            }
+        }
+    }
+
+    if (compactSingleLine && !expanded) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Tappable count pill toggles full wrapped grid view
+            Surface(
+                shape = RoundedCornerShape(7.dp),
+                color = if (unlockedCount > 0) MariaColors.LuminousCyan.copy(alpha = 0.14f)
+                else MariaColors.SurfaceElevated,
+                border = BorderStroke(
+                    1.dp,
+                    if (unlockedCount > 0) MariaColors.LuminousCyan.copy(alpha = 0.45f)
+                    else MariaColors.BorderHairline
+                ),
+                modifier = Modifier.clickable { expanded = true }
+            ) {
+                Text(
+                    text = "$unlockedCount/${sortedItems.size} ▾",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (unlockedCount > 0) MariaColors.LuminousCyan else MariaColors.InkSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                )
+            }
+            sortedItems.forEach { (service, status) ->
+                renderChip(service, status)
+            }
+        }
+    } else {
+        Column(modifier = modifier) {
+            if (compactSingleLine) {
+                Surface(
+                    shape = RoundedCornerShape(7.dp),
+                    color = MariaColors.SurfaceElevated,
+                    border = BorderStroke(1.dp, MariaColors.LuminousCyan.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .padding(bottom = 5.dp)
+                        .clickable { expanded = false }
+                ) {
                     Text(
-                        text = service.shortBadge,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (unlocked) MariaColors.InkPrimary else MariaColors.InkMuted
+                        text = "$unlockedCount/${sortedItems.size} ▴",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MariaColors.LuminousCyan,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                     )
-                    if (unlocked) {
-                        Spacer(Modifier.width(3.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = MariaColors.EmeraldSignal,
-                            modifier = Modifier.size(11.dp)
-                        )
-                    }
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                sortedItems.forEach { (service, status) ->
+                    renderChip(service, status)
                 }
             }
         }
@@ -420,15 +541,34 @@ fun TrafficSparkline(
             path = fillPath,
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    MariaColors.LuminousCyan.copy(alpha = 0.28f),
+                    MariaColors.LuminousCyan.copy(alpha = 0.34f),
+                    MariaColors.ElectricViolet.copy(alpha = 0.12f),
                     Color.Transparent
                 )
             )
         )
         drawPath(
             path = linePath,
-            color = MariaColors.LuminousCyan,
-            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+            brush = Brush.horizontalGradient(
+                colors = listOf(
+                    MariaColors.ElectricViolet,
+                    MariaColors.LuminousCyan,
+                    MariaColors.EmeraldSignal
+                )
+            ),
+            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
+        )
+        val lastRatio = (samplesKbps.last() / maxVal).coerceIn(0f, 1f)
+        val tipPos = Offset(size.width - 2.dp.toPx(), size.height - (lastRatio * size.height * 0.85f) - 4.dp.toPx())
+        drawCircle(
+            color = MariaColors.EmeraldSignal.copy(alpha = 0.38f),
+            radius = 6.dp.toPx(),
+            center = tipPos
+        )
+        drawCircle(
+            color = MariaColors.InkPrimary,
+            radius = 2.5.dp.toPx(),
+            center = tipPos
         )
     }
 }

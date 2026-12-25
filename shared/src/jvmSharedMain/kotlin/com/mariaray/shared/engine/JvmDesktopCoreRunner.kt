@@ -342,7 +342,7 @@ class JvmDesktopCoreRunner(private val appDataDir: File) {
             }
 
             val targetSvcs = if (requiredIds.isEmpty()) {
-                listOf(SanctionedService.GEMINI, SanctionedService.AI_STUDIO, SanctionedService.OPENAI, SanctionedService.YOUTUBE)
+                listOf(SanctionedService.GEMINI, SanctionedService.AI_STUDIO, SanctionedService.ANTIGRAVITY, SanctionedService.OPENAI, SanctionedService.YOUTUBE)
             } else {
                 SanctionedService.entries.filter { it.id in requiredIds }.take(6)
             }

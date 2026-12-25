@@ -85,6 +85,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -196,7 +197,7 @@ fun MeshScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MariaColors.ObsidianBg),
+            .background(Color.Transparent),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -207,11 +208,14 @@ fun MeshScreen(
         ) {
             // Simple, clear status + editable Anonymous ID + 1-tap Fallback Connect
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MariaColors.SurfaceNavy,
+                shape = RoundedCornerShape(20.dp),
+                color = MariaColors.GlassSurface,
                 border = BorderStroke(
                     1.dp,
-                    if (meshState.isRunning) tierColor.copy(alpha = 0.5f) else MariaColors.BorderHairline
+                    MariaColors.glassBorderBrush(
+                        accent = if (meshState.isRunning) tierColor else MariaColors.ElectricViolet,
+                        strength = if (meshState.isRunning) 0.56f else 0.34f
+                    )
                 ),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -781,9 +785,9 @@ fun MeshScreen(
                         }
                         item {
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MariaColors.SurfaceNavy,
-                                border = BorderStroke(1.dp, MariaColors.LuminousCyan.copy(alpha = 0.45f)),
+                                shape = RoundedCornerShape(18.dp),
+                                color = MariaColors.GlassSurface,
+                                border = BorderStroke(1.dp, MariaColors.glassBorderBrush(MariaColors.LuminousCyan, 0.48f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(modifier = Modifier.padding(14.dp)) {
@@ -910,9 +914,9 @@ fun MeshScreen(
                     item {
                         var customRelayDraft by remember { mutableStateOf("") }
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MariaColors.SurfaceNavy,
-                            border = BorderStroke(1.dp, MariaColors.BorderHairline),
+                            shape = RoundedCornerShape(18.dp),
+                            color = MariaColors.GlassSurface,
+                            border = BorderStroke(1.dp, MariaColors.glassBorderBrush(MariaColors.ElectricViolet, 0.34f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
@@ -1067,12 +1071,14 @@ fun MeshScreen(
 
                     item {
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MariaColors.SurfaceNavy,
+                            shape = RoundedCornerShape(18.dp),
+                            color = MariaColors.GlassSurface,
                             border = BorderStroke(
                                 1.dp,
-                                if (meshState.bridgeRunning) MariaColors.EmeraldSignal.copy(alpha = 0.55f)
-                                else MariaColors.ElectricViolet.copy(alpha = 0.45f)
+                                MariaColors.glassBorderBrush(
+                                    accent = if (meshState.bridgeRunning) MariaColors.EmeraldSignal else MariaColors.ElectricViolet,
+                                    strength = if (meshState.bridgeRunning) 0.58f else 0.42f
+                                )
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1143,9 +1149,9 @@ fun MeshScreen(
                     if (bridges.isNotEmpty()) {
                         items(bridges, key = { it.bridgeId }) { br ->
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MariaColors.SurfaceNavy,
-                                border = BorderStroke(1.dp, MariaColors.EmeraldSignal.copy(alpha = 0.4f)),
+                                shape = RoundedCornerShape(16.dp),
+                                color = MariaColors.GlassSurface,
+                                border = BorderStroke(1.dp, MariaColors.glassBorderBrush(MariaColors.EmeraldSignal, 0.44f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -1185,8 +1191,9 @@ fun MeshScreen(
                     if (peers.isEmpty()) {
                         item {
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MariaColors.SurfaceNavy,
+                                shape = RoundedCornerShape(18.dp),
+                                color = MariaColors.GlassSurface,
+                                border = BorderStroke(1.dp, MariaColors.glassBorderBrush(MariaColors.LuminousCyan, 0.28f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
@@ -1200,12 +1207,14 @@ fun MeshScreen(
                     } else {
                         items(peers, key = { it.endpoint }) { peer ->
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MariaColors.SurfaceNavy,
+                                shape = RoundedCornerShape(16.dp),
+                                color = MariaColors.GlassSurface,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (peer.isOnline) MariaColors.EmeraldSignal.copy(alpha = 0.45f)
-                                    else MariaColors.BorderHairline
+                                    MariaColors.glassBorderBrush(
+                                        accent = if (peer.isOnline) MariaColors.EmeraldSignal else MariaColors.LuminousCyan,
+                                        strength = if (peer.isOnline) 0.48f else 0.26f
+                                    )
                                 ),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -1253,9 +1262,9 @@ fun MeshScreen(
 
                     item {
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MariaColors.SurfaceNavy,
-                            border = BorderStroke(1.dp, MariaColors.BorderHairline),
+                            shape = RoundedCornerShape(18.dp),
+                            color = MariaColors.GlassSurface,
+                            border = BorderStroke(1.dp, MariaColors.glassBorderBrush(MariaColors.LuminousCyan, 0.30f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
@@ -1736,11 +1745,14 @@ private fun MeshEventBubble(
     var expanded by remember(event.eventId) { mutableStateOf(false) }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (isSelf) MariaColors.ElectricViolet.copy(alpha = 0.16f) else MariaColors.SurfaceNavy,
+        shape = RoundedCornerShape(16.dp),
+        color = if (isSelf) MariaColors.ElectricViolet.copy(alpha = 0.18f) else MariaColors.GlassSurface,
         border = BorderStroke(
             1.dp,
-            if (isSelf) MariaColors.ElectricViolet.copy(alpha = 0.45f) else MariaColors.BorderHairline
+            MariaColors.glassBorderBrush(
+                accent = if (isSelf) MariaColors.ElectricViolet else MariaColors.LuminousCyan,
+                strength = if (isSelf) 0.50f else 0.28f
+            )
         ),
         modifier = Modifier
             .fillMaxWidth()

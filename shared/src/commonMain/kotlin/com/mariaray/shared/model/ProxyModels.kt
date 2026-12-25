@@ -41,6 +41,7 @@ enum class SanctionedService(
 ) {
     GEMINI("gemini", "Gemini", "Gem", "https://gemini.google.com/", listOf("gemini", "google", "<html", "<!doctype"), 200..399),
     AI_STUDIO("ai_studio", "AI Studio", "AIS", "https://aistudio.google.com/", listOf("aistudio", "makersuite", "accounts.google", "<html", "<!doctype"), 200..399),
+    ANTIGRAVITY("antigravity", "Antigravity", "AG", "https://antigravity.google/", listOf("antigravity", "google", "<html", "<!doctype"), 200..399),
     COLAB("colab", "Colab", "Colab", "https://colab.research.google.com/", listOf("colab", "google", "accounts.google", "<html", "<!doctype"), 200..399),
     KAGGLE("kaggle", "Kaggle", "Kgl", "https://www.kaggle.com/", listOf("kaggle", "<html", "<!doctype"), 200..399),
     HUGGINGFACE("huggingface", "HuggingFace", "HF", "https://huggingface.co/", listOf("hugging face", "huggingface", "<html", "<!doctype"), 200..399),
@@ -279,6 +280,6 @@ data class SharedSettings(
     val githubUser: String = "",
     val githubClientId: String = "",
     val githubLastPublishedUrl: String = "",
-    val requiredServices: Set<String> = setOf("gemini", "ai_studio", "colab", "kaggle", "openai"),
+    val requiredServices: Set<String> = setOf("gemini", "ai_studio", "antigravity", "colab", "kaggle", "openai"),
     val sortConfig: ProxySortConfig = ProxySortConfig()
 )

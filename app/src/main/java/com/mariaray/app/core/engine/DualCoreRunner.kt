@@ -68,6 +68,7 @@ class DualCoreRunner(private val context: Context) {
     companion object {
         private val AI_SENSITIVE_SERVICES = setOf(
             SanctionedService.AI_STUDIO,
+            SanctionedService.ANTIGRAVITY,
             SanctionedService.GEMINI,
             SanctionedService.OPENAI,
             SanctionedService.COLAB,

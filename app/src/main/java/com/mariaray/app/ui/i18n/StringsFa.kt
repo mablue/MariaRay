@@ -289,5 +289,23 @@ val FaStrings = AppStrings(
         DesyncMode.TLS_SNI_SPLIT to "SNI Split",
         DesyncMode.MULTI_FRAGMENT to "چندتکه",
         DesyncMode.AGGRESSIVE_JITTER to "جیتر شدید"
-    )
+    ),
+    fuzzyTitle = "مغز فازی ۵‌حلقه",
+    fuzzyCoreLoopActive = "حلقه هسته فعال • یادگیری زنده",
+    fuzzyExploringOutward = "کاوش بیرونی • تجمیع به هسته",
+    fuzzyIdleZeroDrain = "آماده‌باش • بدون مصرف پس‌زمینه",
+    fuzzyTargetKeywordsTitle = "کلیدواژه اولویت نام (K)",
+    fuzzyBlacklistTitle = "کلیدواژه حذفی نام (-K)",
+    fuzzyIncludeTab = "اولویت",
+    fuzzyExcludeTab = "حذف",
+    fuzzyIncludeHint = "مثلاً de, gemini, vip",
+    fuzzyExcludeHint = "مثلاً expired, test, cn",
+    fuzzyLearnedLabel = "یادگرفته:",
+    fuzzyRingEmptyHint = "هنوز داده‌ای ثبت نشده؛ پس از اتصال پر می‌شود.",
+    fuzzyRingCoreTitle = "هسته پروکسی (P)",
+    fuzzyRingAlgoTitle = "الگوریتم‌ها (A)",
+    fuzzyRingSourceTitle = "منابع (S)",
+    fuzzyRingQueryTitle = "کوئری‌ها (Q)",
+    fuzzyEvolveQueriesDesc = "ساخت کوئری‌های جدید با مغز فازی",
+    fuzzyRingQueryEvolvedFmt = "کوئری‌ها (Q) • +%d ✦"
 )

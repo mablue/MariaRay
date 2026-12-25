@@ -51,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -138,7 +139,7 @@ fun SettingsDiagnosticsScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MariaColors.ObsidianBg),
+            .background(Color.Transparent),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -535,9 +536,9 @@ fun SettingsDiagnosticsScreen(
             // 5. Bug & Crash History + Options/Search Self-Test + Device Info
             SectionCard(title = str.diagnosticsSectionTitle) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MariaColors.SurfaceElevated,
-                    border = BorderStroke(1.dp, MariaColors.BorderHairline),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MariaColors.GlassElevated,
+                    border = BorderStroke(1.dp, MariaColors.glassBorderBrush(MariaColors.LuminousCyan, 0.30f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

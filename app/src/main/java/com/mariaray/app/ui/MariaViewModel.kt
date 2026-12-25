@@ -20,6 +20,8 @@ import com.mariaray.app.core.github.CoreReleaseChecker
 import com.mariaray.app.core.github.CoreReleaseInfo
 import com.mariaray.app.core.github.DeviceCodeInfo
 import com.mariaray.app.core.github.GitHubPublisher
+import com.mariaray.app.core.fuzzy.FuzzyCircleEngine
+import com.mariaray.app.core.fuzzy.FuzzyCircleSnapshot
 import com.mariaray.app.core.harvest.MultiSourceHarvester
 import com.mariaray.app.core.harvest.SubscriptionContentParser
 import com.mariaray.app.core.parser.UnifiedConfigParser
@@ -182,6 +184,8 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     val bridges: StateFlow<List<BridgeProfileEntity>> = db.polymorphDao().observeBridges()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val fuzzyCircle: StateFlow<FuzzyCircleSnapshot> = FuzzyCircleEngine.snapshot
+
     private val _currentIspKey = MutableStateFlow(AutoEvolveManager(app).detectCurrentIspKey())
     val currentIspKey: StateFlow<String> = _currentIspKey.asStateFlow()
 
@@ -197,23 +201,18 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val staleEpodonios = "https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/All_Configs_Sub.txt"
             db.sourceDao().delete(staleEpodonios)
+            // Start clean/empty with zero hardcoded default sources; load local Fuzzy Circle memory only (no network)
+            FuzzyCircleEngine.ensureLoaded(app)
             val currentPrefs = prefs.settings.first()
             if (!currentPrefs.sourcesSeeded) {
-                if (db.sourceDao().getEnabled().isEmpty()) {
-                    db.sourceDao().upsertAll(MultiSourceHarvester.DEFAULT_CURATED_SOURCES)
-                }
                 prefs.markSourcesSeeded()
             }
             loadInstalledLauncherApps()
             refreshDiagnosticsSummary()
             meshManager.ensureInitializedAndMaybeStart()
-            // Gentle TCP-only cache pre-warm (zero subscription downloads)
-            if (progress.value.stage == ConnectionStage.IDLE) {
-                delay(1_200L)
-                runCatching { filterEngine.prewarmLight(maxNodes = 4) }
-            }
+            // Strictly ZERO background probes while disconnected/idle
         }
-        // Optional lightweight cached proxy re-ranker (strictly OFF by default; never runs full pipeline)
+        // Optional lightweight cached proxy re-ranker (strictly OFF by default, and ONLY runs while actively CONNECTED)
         viewModelScope.launch {
             settings
                 .map { it.autoRefreshProxies to it.autoRefreshIntervalMinutes }
@@ -223,7 +222,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                     while (true) {
                         delay(intervalMin.coerceIn(3, 30) * 60_000L)
                         val stage = progress.value.stage
-                        if ((stage == ConnectionStage.CONNECTED || stage == ConnectionStage.IDLE) &&
+                        if (stage == ConnectionStage.CONNECTED &&
                             proxies.value.isNotEmpty() &&
                             !_isReranking.value &&
                             serviceScanJob?.isActive != true
@@ -1322,6 +1321,54 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                 copyToClipboard(trimmed, "Copied scanned QR content")
             }
         }
+    }
+
+    fun resetFuzzyCircle() {
+        FuzzyCircleEngine.reset(getApplication())
+        toast("Fuzzy Circle memory cleared")
+    }
+
+    fun evolveFuzzyQueries() {
+        val added = FuzzyCircleEngine.evolveQueriesNow(getApplication(), maxNew = 5)
+        if (added > 0) {
+            toast("Synthesized $added new fuzzy queries (✦)")
+        } else {
+            toast("Fuzzy query pool already saturated with fresh ideas")
+        }
+    }
+
+    fun addFuzzyKeyword(raw: String) {
+        val added = FuzzyCircleEngine.addPreferredKeyword(getApplication(), raw)
+        if (added) toast("Target name keyword added to Ring K")
+    }
+
+    fun toggleFuzzyKeyword(raw: String) {
+        FuzzyCircleEngine.togglePreferredKeyword(getApplication(), raw)
+    }
+
+    fun removeFuzzyKeyword(raw: String) {
+        FuzzyCircleEngine.removePreferredKeyword(getApplication(), raw)
+    }
+
+    fun clearFuzzyKeywords() {
+        FuzzyCircleEngine.clearPreferredKeywords(getApplication())
+    }
+
+    fun addFuzzyExcludedKeyword(raw: String) {
+        val added = FuzzyCircleEngine.addExcludedKeyword(getApplication(), raw)
+        if (added) toast("Excluded keyword added to Ring -K")
+    }
+
+    fun toggleFuzzyExcludedKeyword(raw: String) {
+        FuzzyCircleEngine.toggleExcludedKeyword(getApplication(), raw)
+    }
+
+    fun removeFuzzyExcludedKeyword(raw: String) {
+        FuzzyCircleEngine.removeExcludedKeyword(getApplication(), raw)
+    }
+
+    fun clearFuzzyExcludedKeywords() {
+        FuzzyCircleEngine.clearExcludedKeywords(getApplication())
     }
 
     fun copyToClipboard(text: String, msg: String) {

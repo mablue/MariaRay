@@ -276,6 +276,26 @@ data class AppStrings(
     val liveDebugSubtitleFmt: String,
     val selfTest: String,
 
+    // 5-Ring Fuzzy Tree Brain
+    val fuzzyTitle: String = "Fuzzy Tree Brain",
+    val fuzzyCoreLoopActive: String = "Core loop • 5-ring learning",
+    val fuzzyExploringOutward: String = "Exploring outward • inward agg",
+    val fuzzyIdleZeroDrain: String = "Idle • zero background drain",
+    val fuzzyTargetKeywordsTitle: String = "Target Name Keywords (K)",
+    val fuzzyBlacklistTitle: String = "Excluded Keywords (K-)",
+    val fuzzyIncludeTab: String = "Priority",
+    val fuzzyExcludeTab: String = "Exclude",
+    val fuzzyIncludeHint: String = "e.g. de, gemini, vip, hetzner",
+    val fuzzyExcludeHint: String = "e.g. expired, test, cn, ru",
+    val fuzzyLearnedLabel: String = "Learned:",
+    val fuzzyRingEmptyHint: String = "No data yet — connects will teach this ring.",
+    val fuzzyRingCoreTitle: String = "Proxy Core (P)",
+    val fuzzyRingAlgoTitle: String = "Algorithms (A)",
+    val fuzzyRingSourceTitle: String = "Sources (S)",
+    val fuzzyRingQueryTitle: String = "Queries (Q)",
+    val fuzzyEvolveQueriesDesc: String = "Synthesize new fuzzy queries",
+    val fuzzyRingQueryEvolvedFmt: String = "Queries (Q) • +%d ✦",
+
     // Localized enum renderers
     val routingLabels: Map<RoutingMode, Pair<String, String>>,
     val stageLabels: Map<ConnectionStage, String>,

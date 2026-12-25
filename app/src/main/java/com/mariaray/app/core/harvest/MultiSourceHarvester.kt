@@ -5,6 +5,7 @@ import com.mariaray.app.SubFetcher
 import com.mariaray.app.SubLinkFinder
 import com.mariaray.app.SubLinkResult
 import com.mariaray.app.core.diagnostics.CrashAndLogStore
+import com.mariaray.app.core.fuzzy.FuzzyCircleEngine
 import com.mariaray.app.data.local.SubscriptionSourceEntity
 import com.mariaray.app.data.model.ParsedProxy
 import kotlinx.coroutines.Dispatchers
@@ -169,6 +170,12 @@ object MultiSourceHarvester {
                             verifiedCount = feedAdded.get(),
                             avgLatencyMs = if (feedAdded.get() > 0) elapsed else -1
                         )
+                        FuzzyCircleEngine.recordSourceSignal(
+                            context = context,
+                            urlOrLabel = src.url,
+                            verifiedCount = feedAdded.get(),
+                            avgLatencyMs = if (feedAdded.get() > 0) elapsed else -1
+                        )
                     }
                 }.awaitAll()
             }
@@ -183,31 +190,49 @@ object MultiSourceHarvester {
                 )
             }
         } else {
-            // User cleared/deleted sources: FIRST search live randomized subscriptions (10-20 feeds)
-            // instead of blindly snapping back to static defaults!
-            onProgress("Sources empty — running randomized live discovery...")
-            val randomResults = withTimeoutOrNull(14_000) {
-                SubLinkFinder.randomizedLiveDiscover(httpClient = directClient, targetCount = 18)
-            }.orEmpty()
+            // Clean empty-start discovery: explore the 250+ query catalog in parallel adaptive waves
+            // guided by the Fuzzy Knowledge Circle — never falls back to hardcoded default subscriptions!
+            val triedIds = mutableSetOf<String>()
+            for (wave in 0 until 3) {
+                val fuzzyResults = withTimeoutOrNull(14_000) {
+                    SubLinkFinder.fuzzyParallelDiscover(
+                        context = context,
+                        httpClient = directClient,
+                        targetCount = 16,
+                        batchSize = 8,
+                        waveIndex = wave,
+                        excludeQueryIds = triedIds,
+                        onTriedQueries = { triedIds.addAll(it) },
+                        onStep = onProgress
+                    )
+                }.orEmpty()
 
-            if (randomResults.isNotEmpty()) {
-                onProgress("Validating ${randomResults.size} newly discovered feeds...")
-                val sem = Semaphore(6)
-                randomResults.map { res ->
-                    async(Dispatchers.IO) {
-                        sem.withPermit {
-                            withTimeoutOrNull(10_000) {
-                                fetchUrlExpandingGithub(
-                                    url = res.url,
-                                    label = "Live:${res.source}",
-                                    sourceHint = "WEB",
-                                    httpClient = directClient,
-                                    collect = ::collectClassified
-                                )
+                if (fuzzyResults.isNotEmpty()) {
+                    onProgress("Validating ${fuzzyResults.size} fuzzy-discovered feeds...")
+                    val sem = Semaphore(6)
+                    fuzzyResults.shuffled().map { res ->
+                        async(Dispatchers.IO) {
+                            sem.withPermit {
+                                val added = withTimeoutOrNull(9_000) {
+                                    var localAdded = 0
+                                    fetchUrlExpandingGithub(
+                                        url = res.url,
+                                        label = "Live:${res.source}",
+                                        sourceHint = "WEB",
+                                        httpClient = directClient
+                                    ) { raw, lbl, hint, explicit ->
+                                        val c = collectClassified(raw, lbl, hint, explicit)
+                                        localAdded += c
+                                        c
+                                    }
+                                    localAdded
+                                } ?: 0
+                                FuzzyCircleEngine.recordSourceSignal(context, res.url, verifiedCount = added)
                             }
                         }
-                    }
-                }.awaitAll()
+                    }.awaitAll()
+                }
+                if (byFingerprint.size >= 40) break
             }
 
             if (customTgUrls.isNotEmpty()) {
@@ -219,37 +244,19 @@ object MultiSourceHarvester {
                     collectClassified = ::collectClassified
                 )
             }
-
-            // ONLY fall back to static defaults if randomized live discovery found ZERO valid configs
-            if (byFingerprint.isEmpty()) {
-                onProgress("Live search returned 0 valid configs — falling back to built-in curated feeds...")
-                val nonTgFallback = DEFAULT_CURATED_SOURCES.filterNot { isTelegramUrl(it.url) }
-                val tgFallback = DEFAULT_CURATED_SOURCES.filter { isTelegramUrl(it.url) }
-                nonTgFallback.map { src ->
-                    async(Dispatchers.IO) {
-                        withTimeoutOrNull(11_000) {
-                            fetchUrlExpandingGithub(src.url, src.title, src.sourceType, directClient, ::collectClassified)
-                        }
-                    }
-                }.awaitAll()
-
-                if (byFingerprint.isEmpty() && tgFallback.isNotEmpty()) {
-                    harvestTelegramSafely(
-                        tgUrls = tgFallback.map { it.url to it.title },
-                        context = context,
-                        utlsFingerprint = utlsFingerprint,
-                        onProgress = onProgress,
-                        collectClassified = ::collectClassified
-                    )
-                }
-            }
         }
 
-        // 3. If enabled sources yielded a small pool (< 80), top up via live randomized discovery
+        // 3. If enabled sources yielded a small pool (< 80), top up via fuzzy parallel discovery
         if (enabledSources.isNotEmpty() && byFingerprint.size < 80) {
-            onProgress("Pool small (${byFingerprint.size}) — discovering additional live feeds...")
+            onProgress("Pool small (${byFingerprint.size}) — expanding on Fuzzy Circle...")
             val extra = withTimeoutOrNull(12_000) {
-                SubLinkFinder.randomizedLiveDiscover(httpClient = directClient, targetCount = 12)
+                SubLinkFinder.fuzzyParallelDiscover(
+                    context = context,
+                    httpClient = directClient,
+                    targetCount = 12,
+                    batchSize = 6,
+                    waveIndex = 0
+                )
             }.orEmpty()
             val sem = Semaphore(5)
             extra.map { res ->
@@ -333,9 +340,27 @@ object MultiSourceHarvester {
         byFp.values.toList()
     }
 
-    suspend fun discoverLiveCandidates(targetCount: Int = 14): List<SubLinkResult> =
-        withTimeoutOrNull(11_000L) {
-            SubLinkFinder.randomizedLiveDiscover(httpClient = directClient, targetCount = targetCount)
+    suspend fun discoverLiveCandidates(
+        context: Context? = null,
+        targetCount: Int = 14,
+        waveIndex: Int = 0,
+        excludeQueryIds: Set<String> = emptySet(),
+        githubToken: String = "",
+        onTriedQueries: (List<String>) -> Unit = {},
+        onStep: suspend (String) -> Unit = {}
+    ): List<SubLinkResult> =
+        withTimeoutOrNull(13_000L) {
+            SubLinkFinder.fuzzyParallelDiscover(
+                context = context,
+                httpClient = directClient,
+                githubToken = githubToken,
+                targetCount = targetCount,
+                batchSize = 8,
+                waveIndex = waveIndex,
+                excludeQueryIds = excludeQueryIds,
+                onTriedQueries = onTriedQueries,
+                onStep = onStep
+            )
         }.orEmpty()
 
     suspend fun advancedSearch(

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -51,6 +52,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +63,8 @@ import com.mariaray.app.SubLinkResult
 import com.mariaray.app.core.github.DeviceCodeInfo
 import com.mariaray.app.data.local.SubscriptionSourceEntity
 import com.mariaray.app.data.local.UserSettings
+import com.mariaray.app.core.fuzzy.FuzzyCircleSnapshot
+import com.mariaray.app.ui.components.FuzzyCircleCard
 import com.mariaray.app.ui.components.QrCodeDialog
 import com.mariaray.app.ui.components.QrScannerDialog
 import com.mariaray.app.ui.i18n.S
@@ -78,6 +83,18 @@ fun DiscoverSubScreen(
     deviceCode: DeviceCodeInfo?,
     ghStatus: String,
     verifiedCount: Int,
+    fuzzyCircle: FuzzyCircleSnapshot = FuzzyCircleSnapshot(),
+    isConnectedOrActive: Boolean = false,
+    onResetFuzzyCircle: () -> Unit = {},
+    onEvolveFuzzyQueries: () -> Unit = {},
+    onAddFuzzyKeyword: (String) -> Unit = {},
+    onToggleFuzzyKeyword: (String) -> Unit = {},
+    onRemoveFuzzyKeyword: (String) -> Unit = {},
+    onClearFuzzyKeywords: () -> Unit = {},
+    onAddFuzzyExcludedKeyword: (String) -> Unit = {},
+    onToggleFuzzyExcludedKeyword: (String) -> Unit = {},
+    onRemoveFuzzyExcludedKeyword: (String) -> Unit = {},
+    onClearFuzzyExcludedKeywords: () -> Unit = {},
     onImportInput: (String) -> Unit,
     onRunSearch: (String) -> Unit,
     onAddSource: (String, String, String) -> Unit,
@@ -110,7 +127,7 @@ fun DiscoverSubScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MariaColors.ObsidianBg),
+            .background(Color.Transparent),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -125,6 +142,21 @@ fun DiscoverSubScreen(
                 text = str.discoverTitle,
                 style = MaterialTheme.typography.headlineSmall,
                 color = MariaColors.InkPrimary
+            )
+
+            FuzzyCircleCard(
+                snapshot = fuzzyCircle,
+                isConnectedOrActive = isConnectedOrActive,
+                onReset = onResetFuzzyCircle,
+                onEvolveQueries = onEvolveFuzzyQueries,
+                onAddKeyword = onAddFuzzyKeyword,
+                onToggleKeyword = onToggleFuzzyKeyword,
+                onRemoveKeyword = onRemoveFuzzyKeyword,
+                onClearKeywords = onClearFuzzyKeywords,
+                onAddExcludedKeyword = onAddFuzzyExcludedKeyword,
+                onToggleExcludedKeyword = onToggleFuzzyExcludedKeyword,
+                onRemoveExcludedKeyword = onRemoveFuzzyExcludedKeyword,
+                onClearExcludedKeywords = onClearFuzzyExcludedKeywords
             )
 
             // 1. Multi-Source Advanced Search
@@ -606,18 +638,27 @@ fun SectionCard(
     content: @Composable () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MariaColors.SurfaceNavy,
-        border = BorderStroke(1.dp, MariaColors.BorderHairline),
+        shape = RoundedCornerShape(20.dp),
+        color = MariaColors.GlassSurface,
+        border = BorderStroke(1.dp, MariaColors.glassBorderBrush(MariaColors.LuminousCyan, 0.34f)),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MariaColors.InkPrimary
-            )
-            Spacer(Modifier.height(10.dp))
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(MariaColors.neuralGradient())
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MariaColors.InkPrimary
+                )
+            }
+            Spacer(Modifier.height(11.dp))
             content()
         }
     }

@@ -2,6 +2,7 @@ package com.mariaray.app.core.engine
 
 import android.content.Context
 import com.mariaray.app.core.diagnostics.CrashAndLogStore
+import com.mariaray.app.core.fuzzy.FuzzyCircleEngine
 import com.mariaray.app.core.harvest.HarvestedProxy
 import com.mariaray.app.core.harvest.MultiSourceHarvester
 import com.mariaray.app.core.harvest.SourceRankStore
@@ -109,10 +110,19 @@ class FastFilterEngine(private val context: Context) {
         val now = System.currentTimeMillis()
         var stats = StageStats()
 
-        // --- TIER 1: Fast Cached Express Lane ---
-        val cachedEntities = db.proxyDao().getCachedNodesForRerank(limit = 32)
+        // --- PHASE 1: Recursive Proxy Core Re-Entry Gate ---
+        // Directly re-injects proven proxies from the center Core ring back into Phase 1.
+        // If they pass -> instant connect & 4-ring reinforcement. Otherwise -> branch outward!
+        val corePlan = FuzzyCircleEngine.planRecursiveStart(context, maxCoreCandidates = 10)
+        val rawCached = db.proxyDao().getCachedNodesForRerank(limit = 32)
+        val rawCachedFiltered = rawCached.filterNot { FuzzyCircleEngine.isRemarkExcluded(context, it.remark) }
+            .ifEmpty { rawCached }
+        val coreFpRank = corePlan.coreFingerprints.withIndex().associate { it.value to it.index }
+        val cachedEntities = rawCachedFiltered
             .sortedWith(
-                compareByDescending<ProxyNodeEntity> { it.isFavorite }
+                compareByDescending<ProxyNodeEntity> { FuzzyCircleEngine.userKeywordPriorityScore(context, it.remark) }
+                    .thenBy { coreFpRank[it.fingerprint] ?: Int.MAX_VALUE }
+                    .thenByDescending { it.isFavorite }
                     .thenByDescending { it.isVerified }
                     .thenByDescending { node ->
                         if (settings.requiredServices.isEmpty()) 0
@@ -139,7 +149,11 @@ class FastFilterEngine(private val context: Context) {
                         stage = ConnectionStage.STAGE_TCP,
                         current = 0,
                         total = cachedItems.size,
-                        message = "Fast-checking ${cachedItems.size} top cached proxies...",
+                        message = if (corePlan.shouldStartFromCore) {
+                            "Core Loop: checking ${cachedItems.size} proven proxies..."
+                        } else {
+                            "Fast-checking ${cachedItems.size} cached proxies..."
+                        },
                         stageStats = stats
                     )
                 )
@@ -164,7 +178,7 @@ class FastFilterEngine(private val context: Context) {
                             stage = ConnectionStage.STAGE_SERVICES,
                             current = 0,
                             total = cacheWinners.size.coerceAtMost(2),
-                            message = "Checking services on fastest cached node...",
+                            message = "Core Loop hit • checking services...",
                             stageStats = stats
                         )
                     )
@@ -173,6 +187,7 @@ class FastFilterEngine(private val context: Context) {
                         settings = settings,
                         now = now
                     )
+                    FuzzyCircleEngine.recordRecursiveLoopResult(context, succeeded = true)
                     finalized.forEach { node ->
                         SourceRankStore.recordOutcomeByLabel(
                             context = context,
@@ -181,10 +196,34 @@ class FastFilterEngine(private val context: Context) {
                             avgLatencyMs = node.pingMs,
                             sanctionedPassed = node.unlockedServices().size
                         )
+                        val pTransport = UnifiedConfigParser.parse(node.rawUri)?.transport.orEmpty()
+                        FuzzyCircleEngine.recordSourceSignal(
+                            context = context,
+                            urlOrLabel = node.sourceLabel,
+                            verifiedCount = 1,
+                            avgLatencyMs = node.pingMs,
+                            sanctionedPassed = node.unlockedServices().size,
+                            protocol = node.protocol,
+                            transport = pTransport,
+                            fingerprint = node.fingerprint,
+                            remark = node.remark
+                        )
                     }
                     upsertChunked(finalized)
-                    CrashAndLogStore.recordEvent("FAST_CONNECT", "Tier 1 cache hit: ${finalized.first().remark} (${finalized.first().pingMs}ms)")
+                    CrashAndLogStore.recordEvent("FAST_CONNECT", "Recursive Core hit: ${finalized.first().remark} (${finalized.first().pingMs}ms)")
                     return@withContext finalized
+                } else if (corePlan.shouldStartFromCore) {
+                    FuzzyCircleEngine.recordRecursiveLoopResult(context, succeeded = false)
+                    cachedEntities.take(4).forEach { dead ->
+                        FuzzyCircleEngine.recordSourceSignal(
+                            context = context,
+                            urlOrLabel = dead.sourceLabel,
+                            verifiedCount = 0,
+                            protocol = dead.protocol,
+                            fingerprint = dead.fingerprint,
+                            remark = dead.remark
+                        )
+                    }
                 }
             }
         }
@@ -232,16 +271,29 @@ class FastFilterEngine(private val context: Context) {
                     continue
                 }
 
-                // Sample a small random batch per feed and focus immediately on the first working feed
+                // Prioritize candidates matching Ring 2 name keywords + fuzzy priors (with anti-herd jitter)
                 for ((src, allConfigs) in promising) {
                     if (cancelled) throw CancellationException("Stopped by user")
-                    val sample = allConfigs.shuffled().take(12)
+                    val eligible = allConfigs.filterNot { FuzzyCircleEngine.isRemarkExcluded(context, it.parsed.remark) }
+                        .ifEmpty { allConfigs }
+                    val sample = eligible
+                        .sortedByDescending { item ->
+                            FuzzyCircleEngine.priorScoreForProxy(
+                                context = context,
+                                protocol = item.parsed.protocol.label,
+                                transport = item.parsed.transport,
+                                sourceLabel = item.sourceLabel,
+                                fingerprint = item.parsed.fingerprint,
+                                remark = item.parsed.remark
+                            )
+                        }
+                        .take(12)
                     onProgress(
                         PipelineProgress(
                             stage = ConnectionStage.STAGE_HTTP,
                             current = 0,
                             total = sample.size,
-                            message = "Random-testing ${sample.size} from ${src.title.take(26)}...",
+                            message = "5-ring testing ${sample.size} from ${src.title.take(24)}...",
                             stageStats = stats.copy(harvested = stats.harvested + allConfigs.size)
                         )
                     )
@@ -300,12 +352,32 @@ class FastFilterEngine(private val context: Context) {
                             avgLatencyMs = avgPing,
                             sanctionedPassed = avgSanc
                         )
+                        val leadNode = finalized.firstOrNull()
+                        val leadTransport = leadNode?.let { UnifiedConfigParser.parse(it.rawUri)?.transport }.orEmpty()
+                        finalized.forEach { node ->
+                            val tr = UnifiedConfigParser.parse(node.rawUri)?.transport.orEmpty()
+                            FuzzyCircleEngine.recordSourceSignal(
+                                context = context,
+                                urlOrLabel = src.url,
+                                verifiedCount = 1,
+                                avgLatencyMs = node.pingMs,
+                                sanctionedPassed = node.unlockedServices().size,
+                                protocol = node.protocol,
+                                transport = tr,
+                                fingerprint = node.fingerprint,
+                                remark = node.remark
+                            )
+                        }
+                        if (leadNode == null) {
+                            FuzzyCircleEngine.recordSourceSignal(context, src.url, verifiedCount = finalized.size, avgLatencyMs = avgPing, sanctionedPassed = avgSanc, transport = leadTransport)
+                        }
                         // Opportunistically cache a few extra raw candidates from the winning feed without blocking
                         upsertChunked(finalized)
                         CrashAndLogStore.recordEvent("FAST_CONNECT", "Tier 2 ranked feed hit (${src.title}): ${finalized.size} verified")
                         return@withContext finalized
                     } else {
                         SourceRankStore.recordOutcome(context, src.url, src.title, verifiedCount = 0)
+                        FuzzyCircleEngine.recordSourceSignal(context, src.url, verifiedCount = 0)
                     }
                 }
             }
@@ -313,21 +385,59 @@ class FastFilterEngine(private val context: Context) {
 
         if (cancelled) throw CancellationException("Stopped by user")
 
-        // --- TIER 3: Smart Multi-Query Live Discovery (fallback when cache & ranked feeds miss) ---
-        onProgress(
-            PipelineProgress(
-                stage = ConnectionStage.HARVESTING,
-                message = "Discovering fresh live feeds across GitHub, Workers & web...",
-                stageStats = stats
+        // --- TIER 3: Multi-Wave Fuzzy Circle Parallel Discovery ---
+        // Starts near hottest fuzzy angles, samples randomly across parallel search methods,
+        // invests extra probes into winning feeds, and quickly pivots outward if yields miss.
+        val triedQueryIds = mutableSetOf<String>()
+        for (waveIdx in 0 until 3) {
+            if (cancelled) throw CancellationException("Stopped by user")
+            onProgress(
+                PipelineProgress(
+                    stage = ConnectionStage.HARVESTING,
+                    current = waveIdx + 1,
+                    total = 3,
+                    message = "Fuzzy Circle Wave ${waveIdx + 1}/3: sampling diverse parallel queries...",
+                    stageStats = stats
+                )
             )
-        )
-        val liveFeeds = MultiSourceHarvester.discoverLiveCandidates(targetCount = 14)
-        if (liveFeeds.isNotEmpty()) {
-            val rankedLive = liveFeeds.sortedByDescending { SourceRankStore.scoreForUrl(it.url, withExplorationJitter = true) }
-            for (wave in rankedLive.chunked(3)) {
+            val liveFeeds = MultiSourceHarvester.discoverLiveCandidates(
+                context = context,
+                targetCount = 12,
+                waveIndex = waveIdx,
+                excludeQueryIds = triedQueryIds,
+                githubToken = settings.githubToken,
+                onTriedQueries = { triedQueryIds.addAll(it) },
+                onStep = { stepMsg ->
+                    onProgress(
+                        PipelineProgress(
+                            stage = ConnectionStage.HARVESTING,
+                            current = waveIdx + 1,
+                            total = 3,
+                            message = stepMsg,
+                            stageStats = stats
+                        )
+                    )
+                }
+            )
+            if (liveFeeds.isEmpty()) continue
+
+            // Fast inward parallel aggregation across Query + Source + Algorithm rings
+            val rankedLive = liveFeeds
+                .sortedByDescending { res ->
+                    val inward = FuzzyCircleEngine.computeInwardScore(
+                        context = context,
+                        url = res.url,
+                        queryId = res.queryId,
+                        withJitter = true
+                    )
+                    inward + SourceRankStore.scoreForUrl(res.url, withExplorationJitter = true) * 0.01
+                }
+                .take(9)
+
+            for (feedBatch in rankedLive.chunked(3)) {
                 if (cancelled) throw CancellationException("Stopped by user")
-                val fetchedWave = coroutineScope {
-                    wave.map { res ->
+                val fetchedBatch = coroutineScope {
+                    feedBatch.map { res ->
                         async(Dispatchers.IO) {
                             val list = MultiSourceHarvester.fetchSingleSourceConfigs(
                                 url = res.url,
@@ -335,48 +445,88 @@ class FastFilterEngine(private val context: Context) {
                                 sourceType = "WEB",
                                 context = context,
                                 utlsFingerprint = settings.utlsFingerprint,
-                                timeoutMs = 7_500L
+                                timeoutMs = 7_000L
                             )
                             res to list
                         }
                     }.awaitAll()
                 }
-                for ((res, configs) in fetchedWave) {
+                for ((res, configs) in fetchedBatch.shuffled()) {
                     if (cancelled) throw CancellationException("Stopped by user")
                     if (configs.isEmpty()) {
                         SourceRankStore.recordOutcome(context, res.url, res.title, verifiedCount = 0)
+                        FuzzyCircleEngine.recordSourceSignal(context, res.url, verifiedCount = 0, queryId = res.queryId)
                         continue
                     }
-                    val sample = configs.shuffled().take(12)
+                    // Prioritize sample biased by Name Keywords + Algorithm + Source rings (skipping blacklisted names)
+                    val eligible = configs.filterNot { FuzzyCircleEngine.isRemarkExcluded(context, it.parsed.remark) }
+                        .ifEmpty { configs }
+                    val sample = eligible
+                        .sortedByDescending { item ->
+                            FuzzyCircleEngine.priorScoreForProxy(
+                                context = context,
+                                protocol = item.parsed.protocol.label,
+                                transport = item.parsed.transport,
+                                sourceLabel = item.sourceLabel,
+                                fingerprint = item.parsed.fingerprint,
+                                remark = item.parsed.remark
+                            )
+                        }
+                        .take(10)
                     onProgress(
                         PipelineProgress(
                             stage = ConnectionStage.STAGE_HTTP,
                             current = 0,
                             total = sample.size,
-                            message = "Testing ${sample.size} from live feed (${res.source})...",
+                            message = "Wave ${waveIdx + 1}: 5-ring sample (${sample.size}) from ${res.source}...",
                             stageStats = stats.copy(harvested = stats.harvested + configs.size)
                         )
                     )
-                    val winners = probeSampleQuickly(
+                    val firstWinners = probeSampleQuickly(
                         candidates = sample,
                         settings = settings,
                         caps = caps,
                         probeDesync = probeDesync,
-                        tcpTimeoutMs = 1200,
-                        maxTcpAlive = 7,
+                        tcpTimeoutMs = 1150,
+                        maxTcpAlive = 6,
                         targetVerified = 2
                     )
-                    if (winners.isNotEmpty()) {
+                    if (firstWinners.isNotEmpty()) {
+                        // Winner detected! Invest one quick bonus sample from the SAME feed
+                        val extraWinners = if (firstWinners.size < 2 && configs.size > sample.size) {
+                            val usedFps = sample.map { it.parsed.fingerprint }.toSet()
+                            val bonus = configs.filterNot { it.parsed.fingerprint in usedFps }.shuffled().take(8)
+                            if (bonus.isNotEmpty()) {
+                                probeSampleQuickly(
+                                    candidates = bonus,
+                                    settings = settings,
+                                    caps = caps,
+                                    probeDesync = probeDesync,
+                                    tcpTimeoutMs = 1100,
+                                    maxTcpAlive = 4,
+                                    targetVerified = 1
+                                )
+                            } else emptyList()
+                        } else emptyList()
+
+                        val mergedWinners = (firstWinners + extraWinners)
+                            .distinctBy { it.first.fingerprint }
+                            .sortedBy { it.second.pingMs }
+                            .take(3)
+
                         onProgress(
                             PipelineProgress(
                                 stage = ConnectionStage.STAGE_SERVICES,
                                 current = 0,
-                                total = winners.size,
-                                message = "Checking services on newly discovered proxy...",
-                                stageStats = stats.copy(httpPassed = winners.size)
+                                total = mergedWinners.size,
+                                message = "Aggregating into Core • checking services...",
+                                stageStats = stats.copy(
+                                    harvested = stats.harvested + configs.size,
+                                    httpPassed = mergedWinners.size
+                                )
                             )
                         )
-                        val finalized = finalizeFastWinners(winners.take(3), settings, now)
+                        val finalized = finalizeFastWinners(mergedWinners, settings, now)
                         val avgPing = finalized.mapNotNull { it.pingMs.takeIf { p -> p > 0 } }.average().let { if (it.isNaN()) -1 else it.toInt() }
                         val avgSanc = finalized.map { it.unlockedServices().size }.average().let { if (it.isNaN()) -1 else it.toInt() }
                         SourceRankStore.recordOutcome(
@@ -387,11 +537,39 @@ class FastFilterEngine(private val context: Context) {
                             avgLatencyMs = avgPing,
                             sanctionedPassed = avgSanc
                         )
+                        // Recursively reinforce all 5 rings (Core -> Algorithm -> Keywords -> Source -> Query)!
+                        finalized.forEach { node ->
+                            val tr = UnifiedConfigParser.parse(node.rawUri)?.transport.orEmpty()
+                            FuzzyCircleEngine.recordSourceSignal(
+                                context = context,
+                                urlOrLabel = res.url,
+                                verifiedCount = 1,
+                                avgLatencyMs = node.pingMs,
+                                sanctionedPassed = node.unlockedServices().size,
+                                protocol = node.protocol,
+                                transport = tr,
+                                fingerprint = node.fingerprint,
+                                remark = node.remark,
+                                queryId = res.queryId
+                            )
+                        }
+                        if (res.queryId.isNotBlank()) {
+                            FuzzyCircleEngine.findQueryById(res.queryId)?.let { dq ->
+                                FuzzyCircleEngine.recordQueryOutcome(
+                                    context = context,
+                                    query = dq,
+                                    candidateHits = configs.size,
+                                    verifiedFeeds = finalized.size,
+                                    latencyMs = avgPing.toLong().coerceAtLeast(0L)
+                                )
+                            }
+                        }
                         upsertChunked(finalized)
-                        CrashAndLogStore.recordEvent("FAST_CONNECT", "Tier 3 live discovery hit (${res.url}): ${finalized.size} verified")
+                        CrashAndLogStore.recordEvent("FAST_CONNECT", "Tier 3 Fuzzy Wave ${waveIdx + 1} hit (${res.url}): ${finalized.size} verified -> Core")
                         return@withContext finalized
                     } else {
                         SourceRankStore.recordOutcome(context, res.url, res.title, verifiedCount = 0)
+                        FuzzyCircleEngine.recordSourceSignal(context, res.url, verifiedCount = 0, queryId = res.queryId)
                     }
                 }
             }
@@ -570,10 +748,22 @@ class FastFilterEngine(private val context: Context) {
             return@withContext emptyList()
         }
 
-        // Stage 1: High-Concurrency TCP Pre-Flight (1400ms fast timeout)
+        // Stage 1: High-Concurrency TCP Pre-Flight (1400ms fast timeout) guided by 5-Ring Fuzzy Brain
         val tcpPassed = ConcurrentLinkedQueue<Pair<ParsedProxy, Pair<Int, String>>>()
         val tcpDone = AtomicInteger(0)
-        val cappedHarvest = if (harvested.size > 900) harvested.take(900) else harvested
+        val nonExcludedHarvest = harvested.filterNot { FuzzyCircleEngine.isRemarkExcluded(context, it.parsed.remark) }
+            .ifEmpty { harvested }
+        val fuzzyRankedHarvest = nonExcludedHarvest.sortedByDescending { item ->
+            FuzzyCircleEngine.priorScoreForProxy(
+                context = context,
+                protocol = item.parsed.protocol.label,
+                transport = item.parsed.transport,
+                sourceLabel = item.sourceLabel,
+                fingerprint = item.parsed.fingerprint,
+                remark = item.parsed.remark
+            )
+        }
+        val cappedHarvest = if (fuzzyRankedHarvest.size > 900) fuzzyRankedHarvest.take(900) else fuzzyRankedHarvest
         val total = cappedHarvest.size
 
         onProgress(
@@ -870,7 +1060,7 @@ class FastFilterEngine(private val context: Context) {
             )
         }
 
-        // Prioritize nodes matching user's required sanctioned services
+        // Prioritize nodes matching user's required sanctioned services and Ring-K target keywords
         val sortedFinal = finalEntities.sortedWith(
             compareByDescending<ProxyNodeEntity> { node ->
                 if (settings.requiredServices.isEmpty()) 0
@@ -878,12 +1068,13 @@ class FastFilterEngine(private val context: Context) {
                     val unlocked = node.unlockedServices().map { it.id }.toSet()
                     settings.requiredServices.count { it in unlocked }
                 }
-            }.thenByDescending { it.unlockedServices().size }
+            }.thenByDescending { FuzzyCircleEngine.userKeywordPriorityScore(context, it.remark) }
+                .thenByDescending { it.unlockedServices().size }
                 .thenByDescending { it.speedKbps }
                 .thenBy { it.pingMs }
         )
 
-        // Feed verified results & sanctioned pass counts back to SourceRankStore
+        // Feed verified results & sanctioned pass counts back to SourceRankStore and all 5 fuzzy rings
         sortedFinal.groupBy { it.sourceLabel }.forEach { (label, nodes) ->
             val avgPing = nodes.mapNotNull { it.pingMs.takeIf { p -> p > 0 } }.average().let { if (it.isNaN()) -1 else it.toInt() }
             val avgSanc = nodes.map { it.unlockedServices().size }.average().let { if (it.isNaN()) -1 else it.toInt() }
@@ -893,6 +1084,20 @@ class FastFilterEngine(private val context: Context) {
                 verifiedCount = nodes.size,
                 avgLatencyMs = avgPing,
                 sanctionedPassed = avgSanc
+            )
+        }
+        sortedFinal.take(24).forEach { node ->
+            val tr = UnifiedConfigParser.parse(node.rawUri)?.transport.orEmpty()
+            FuzzyCircleEngine.recordSourceSignal(
+                context = context,
+                urlOrLabel = node.sourceLabel,
+                verifiedCount = 1,
+                avgLatencyMs = node.pingMs,
+                sanctionedPassed = node.unlockedServices().size,
+                protocol = node.protocol,
+                transport = tr,
+                fingerprint = node.fingerprint,
+                remark = node.remark
             )
         }
 

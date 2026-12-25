@@ -58,7 +58,9 @@ import com.mariaray.app.data.local.UserSettings
 import com.mariaray.app.data.model.ConnectionStage
 import com.mariaray.app.data.model.PipelineProgress
 import com.mariaray.app.data.model.RoutingMode
+import com.mariaray.app.core.fuzzy.FuzzyCircleSnapshot
 import com.mariaray.app.ui.components.CircularConnectRing
+import com.mariaray.app.ui.components.FuzzyCircleMiniBadge
 import com.mariaray.app.ui.components.ServiceReachabilityBadges
 import com.mariaray.app.ui.components.TrafficSparkline
 import com.mariaray.app.ui.i18n.AppLanguage
@@ -75,6 +77,7 @@ fun HomeScreen(
     totalProxyCount: Int = verifiedCount,
     sourceCount: Int,
     coreCaps: CoreCapabilities,
+    fuzzyCircle: FuzzyCircleSnapshot = FuzzyCircleSnapshot(),
     currentLanguage: AppLanguage = AppLanguage.SYSTEM,
     onSetLanguage: (AppLanguage) -> Unit = {},
     onMainActionClick: () -> Unit,
@@ -105,15 +108,7 @@ fun HomeScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        MariaColors.ObsidianBg,
-                        ColorTokens.topAtmosphere,
-                        MariaColors.ObsidianBg
-                    )
-                )
-            ),
+            .background(androidx.compose.ui.graphics.Color.Transparent),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -135,9 +130,9 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MariaColors.ElectricViolet.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, MariaColors.ElectricViolet.copy(alpha = 0.45f))
+                        shape = RoundedCornerShape(14.dp),
+                        color = MariaColors.GlassElevated,
+                        border = BorderStroke(1.dp, MariaColors.glassBorderBrush(MariaColors.LuminousCyan, 0.65f))
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Shield,
@@ -231,9 +226,9 @@ fun HomeScreen(
 
             Box(modifier = Modifier.fillMaxWidth()) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MariaColors.SurfaceElevated,
-                    border = BorderStroke(1.dp, MariaColors.BorderHairline),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MariaColors.GlassSurface,
+                    border = BorderStroke(1.dp, MariaColors.glassBorderBrush(MariaColors.LuminousCyan, 0.36f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("routing_mode_pill")
@@ -406,9 +401,9 @@ fun HomeScreen(
             // Active Connected Node or Freedom Bridge + Service Reachability Badges + Live Sparkline
             if (progress.stage == ConnectionStage.CONNECTED && (activeNode != null || progress.activeDnaSummary.isNotBlank())) {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MariaColors.SurfaceNavy,
-                    border = BorderStroke(1.dp, MariaColors.EmeraldSignal.copy(alpha = 0.4f)),
+                    shape = RoundedCornerShape(22.dp),
+                    color = MariaColors.GlassSurface,
+                    border = BorderStroke(1.dp, MariaColors.glassBorderBrush(MariaColors.EmeraldSignal, 0.65f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
@@ -546,9 +541,9 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MariaColors.SurfaceNavy,
-                    border = BorderStroke(1.dp, MariaColors.BorderHairline),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MariaColors.GlassSurface,
+                    border = BorderStroke(1.dp, MariaColors.glassBorderBrush(MariaColors.LuminousCyan, 0.38f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("home_proxies_card")
@@ -568,9 +563,9 @@ fun HomeScreen(
                     }
                 }
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MariaColors.SurfaceNavy,
-                    border = BorderStroke(1.dp, MariaColors.BorderHairline),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MariaColors.GlassSurface,
+                    border = BorderStroke(1.dp, MariaColors.glassBorderBrush(MariaColors.ElectricViolet, 0.38f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("home_discover_card")
@@ -602,6 +597,12 @@ fun HomeScreen(
                     }
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            FuzzyCircleMiniBadge(
+                snapshot = fuzzyCircle,
+                isConnectedOrActive = progress.stage == ConnectionStage.CONNECTED || isWorking,
+                onClick = onOpenDiscover
+            )
         }
     }
 }

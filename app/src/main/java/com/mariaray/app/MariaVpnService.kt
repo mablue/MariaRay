@@ -17,6 +17,7 @@ import androidx.core.app.NotificationCompat
 import com.mariaray.app.core.diagnostics.CrashAndLogStore
 import com.mariaray.app.core.engine.FastFilterEngine
 import com.mariaray.app.core.engine.HevTunnelBridge
+import com.mariaray.app.core.fuzzy.FuzzyCircleEngine
 import com.mariaray.app.core.parser.UnifiedConfigParser
 import com.mariaray.app.core.stealth.AntiDpiDesyncRelay
 import com.mariaray.app.core.stealth.AutoEvolveManager
@@ -60,6 +61,9 @@ class MariaVpnService : VpnService() {
     private var activeDesyncRelay: AntiDpiDesyncRelay? = null
     private var activeBridgeClient: FreedomBridgeTunnelClient? = null
     private var currentNodeId: String? = null
+    private var currentNodeSource: String = ""
+    private var currentNodeProtocol: String = ""
+    private var currentNodeRemark: String = ""
     private var currentBridgeId: String? = null
     private var currentDna: ProtocolDna? = null
 
@@ -288,6 +292,9 @@ class MariaVpnService : VpnService() {
         val dna = autoEvolve.selectDna(prefs, forceMutate = forceMutate)
         currentDna = dna
         currentNodeId = node.fingerprint
+        currentNodeSource = node.sourceLabel
+        currentNodeProtocol = node.protocol
+        currentNodeRemark = node.remark
         currentBridgeId = null
 
         val dnaSummary = "${dna.skin.badge}•${dna.desyncMode.shortCode}(${dna.splitOffsetBytes}B) [${dna.ispKey}]"
@@ -710,6 +717,17 @@ class MariaVpnService : VpnService() {
                     uploadBps = ulBps,
                     speedHistoryKbps = history.toList()
                 )
+                // Strictly passive update using live tunnel bytes (zero extra network requests, stops immediately when disconnected)
+                if (currentNodeSource.isNotBlank() || currentNodeProtocol.isNotBlank()) {
+                    FuzzyCircleEngine.recordConnectedHealth(
+                        context = this@MariaVpnService,
+                        sourceLabel = currentNodeSource,
+                        protocol = currentNodeProtocol,
+                        fingerprint = currentNodeId.orEmpty(),
+                        remark = currentNodeRemark,
+                        totalBytesPerSec = dlBps + ulBps
+                    )
+                }
             }
         }
     }
@@ -736,6 +754,9 @@ class MariaVpnService : VpnService() {
         filterEngine?.stop()
         pipelineJob?.cancel()
         currentNodeId = null
+        currentNodeSource = ""
+        currentNodeProtocol = ""
+        currentNodeRemark = ""
         currentBridgeId = null
         currentDna = null
         tearDownTunnelOnly()
