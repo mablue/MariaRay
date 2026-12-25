@@ -74,6 +74,7 @@ import com.mariaray.app.ui.MariaViewModel
 import com.mariaray.app.ui.i18n.LocalStrings
 import com.mariaray.app.ui.i18n.S
 import com.mariaray.app.ui.i18n.stringsFor
+import com.mariaray.app.ui.screens.AccessPassWizardScreen
 import com.mariaray.app.ui.screens.DiscoverSubScreen
 import com.mariaray.app.ui.screens.HomeScreen
 import com.mariaray.app.ui.screens.MeshScreen
@@ -89,6 +90,7 @@ import kotlinx.serialization.Serializable
 @Serializable object MeshRoute
 @Serializable object DiscoverRoute
 @Serializable object SettingsRoute
+@Serializable object AccessPassRoute
 
 private data class NavTab<T : Any>(
     val route: T,
@@ -173,6 +175,8 @@ fun MariaRayApp(
     val meshSelfTestReport by vm.meshSelfTestReport.collectAsStateWithLifecycle()
     val isRunningMeshTest by vm.isRunningMeshTest.collectAsStateWithLifecycle()
     val fuzzyCircle by vm.fuzzyCircle.collectAsStateWithLifecycle()
+    val accessPass by vm.accessPass.collectAsStateWithLifecycle()
+    val accessPassRates by vm.accessPassRates.collectAsStateWithLifecycle()
 
     var pendingNodeConnectId by remember { mutableStateOf<String?>(null) }
     var pendingBridgeConnectId by remember { mutableStateOf<String?>(null) }
@@ -277,12 +281,13 @@ fun MariaRayApp(
         ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavRail = maxWidth >= 600.dp
+            val isWizardScreen = currentDest?.hasRoute(AccessPassRoute::class) == true
 
             Scaffold(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
-                if (!useNavRail) {
+                if (!useNavRail && !isWizardScreen) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -339,7 +344,7 @@ fun MariaRayApp(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useNavRail) {
+                if (useNavRail && !isWizardScreen) {
                     NavigationRail(
                         containerColor = MariaColors.GlassDock,
                         contentColor = MariaColors.InkPrimary
@@ -385,6 +390,7 @@ fun MariaRayApp(
                             sourceCount = sources.count { it.enabled },
                             coreCaps = coreCaps,
                             fuzzyCircle = fuzzyCircle,
+                            accessPass = accessPass,
                             currentLanguage = settings.appLanguage,
                             onSetLanguage = vm::setAppLanguage,
                             onMainActionClick = {
@@ -395,6 +401,11 @@ fun MariaRayApp(
                             onOpenProxies = { navigateTab(ProxiesRoute) },
                             onOpenDiscover = { navigateTab(DiscoverRoute) },
                             onOpenLiveDebug = { showLiveDebug = true },
+                            onOpenAccessPass = {
+                                vm.refreshAccessPassSnapshot()
+                                navController.navigate(AccessPassRoute) { launchSingleTop = true }
+                            },
+                            onQuickShareInvite = { vm.shareInviteCode(context) },
                             onMutateDna = vm::mutateNow
                         )
                     }
@@ -559,6 +570,26 @@ fun MariaRayApp(
                             onClearDiagnostics = vm::clearAllDiagnostics,
                             onCopyReport = { vm.copyToClipboard(it, "Full report copied") },
                             onNotify = vm::toast
+                        )
+                    }
+                    composable<AccessPassRoute> {
+                        AccessPassWizardScreen(
+                            snapshot = accessPass,
+                            rates = accessPassRates,
+                            onBack = { navController.popBackStack() },
+                            onRefreshRates = vm::refreshAccessPassRates,
+                            onSaveManualRate = vm::setManualUsdtTomanRate,
+                            onCreateOrder = vm::createPurchaseOrder,
+                            onUpdateOrderTxHash = vm::updatePurchaseOrderTxHash,
+                            onCancelOrder = vm::cancelPurchaseOrder,
+                            onGenerateLightningInvoice = vm::generateLightningInvoice,
+                            onVerifyLightningOrder = vm::verifyLightningOrder,
+                            onShareInvite = { vm.shareInviteCode(context) },
+                            onCopyText = vm::copyToClipboard,
+                            onRedeemInvite = vm::redeemInviteCode,
+                            onActivateLicense = vm::activateLicenseToken,
+                            onSyncNostr = vm::syncAccessPassWithNostr,
+                            onSubmitNostrClaim = vm::submitNostrClaim
                         )
                     }
                 }

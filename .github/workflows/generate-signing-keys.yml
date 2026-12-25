@@ -1,0 +1,164 @@
+name: Generate Encrypted Signing Keys & Nostr Issuer Keypair
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_password:
+        description: 'Strong password (min 12 chars) to AES-256 encrypt the downloadable ZIP'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  generate-keys:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install p7zip (AES-256 ZIP)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full
+
+      - name: Generate Android keystores, GitHub Secrets sheet & Nostr issuer keypair
+        env:
+          ZIP_PASSWORD: ${{ inputs.zip_password }}
+        run: |
+          set -euo pipefail
+          set +x
+
+          # Mask user-provided ZIP password immediately
+          echo "::add-mask::$ZIP_PASSWORD"
+          if [ "${#ZIP_PASSWORD}" -lt 12 ]; then
+            echo "::error::zip_password must be at least 12 characters long."
+            exit 1
+          fi
+
+          WORK="$RUNNER_TEMP/mr_keys"
+          OUT_ZIP="$RUNNER_TEMP/mariaray-signing-bundle.zip"
+          rm -rf "$WORK" "$OUT_ZIP"
+          mkdir -p "$WORK"
+
+          # Helper: strong 32-char alphanumeric password
+          gen_pass() {
+            python3 -c 'import secrets, string; alpha = string.ascii_letters + string.digits; print("".join(secrets.choice(alpha) for _ in range(32)))'
+          }
+
+          STABLE_PASS="$(gen_pass)"
+          MARKET_PASS="$(gen_pass)"
+          PLAY_PASS="$(gen_pass)"
+          echo "::add-mask::$STABLE_PASS"
+          echo "::add-mask::$MARKET_PASS"
+          echo "::add-mask::$PLAY_PASS"
+
+          # Generate all 3 keystores matching app/build.gradle.kts & build.yml
+          keytool -genkeypair -noprompt \
+            -keystore "$WORK/mariaray.jks" \
+            -alias mariaray \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$STABLE_PASS" -keypass "$STABLE_PASS" \
+            -dname "CN=MariaRay Stable,O=MariaRay,C=US" >/dev/null 2>&1
+
+          keytool -genkeypair -noprompt \
+            -keystore "$WORK/mariaray-market.jks" \
+            -alias mariaray_market \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$MARKET_PASS" -keypass "$MARKET_PASS" \
+            -dname "CN=MariaRay Market,O=MariaRay,C=US" >/dev/null 2>&1
+
+          keytool -genkeypair -noprompt \
+            -keystore "$WORK/mariaray-play.jks" \
+            -alias mariaray_play \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$PLAY_PASS" -keypass "$PLAY_PASS" \
+            -dname "CN=MariaRay Play,O=MariaRay,C=US" >/dev/null 2>&1
+
+          printf '%s' "$STABLE_PASS" > "$WORK/mariaray-keystore-password.txt"
+          printf '%s' "$MARKET_PASS" > "$WORK/mariaray-market-password.txt"
+          printf '%s' "$PLAY_PASS" > "$WORK/mariaray-play-password.txt"
+
+          # Encode Base64 values for GitHub Actions Secrets
+          STABLE_B64="$(base64 -w 0 "$WORK/mariaray.jks")"
+          MARKET_B64="$(base64 -w 0 "$WORK/mariaray-market.jks")"
+          PLAY_B64="$(base64 -w 0 "$WORK/mariaray-play.jks")"
+          echo "::add-mask::$STABLE_B64"
+          echo "::add-mask::$MARKET_B64"
+          echo "::add-mask::$PLAY_B64"
+
+          cat > "$WORK/GITHUB_SECRETS_TO_SAVE.txt" <<EOF
+          === Copy each value into: GitHub -> Settings -> Secrets and variables -> Actions ===
+          === Keep this file OFFLINE and PRIVATE! Never commit it to Git! ===
+
+          STABLE_KEYSTORE_PASSWORD=$STABLE_PASS
+          STABLE_KEYSTORE_B64=$STABLE_B64
+
+          MARKET_KEYSTORE_PASSWORD=$MARKET_PASS
+          MARKET_KEYSTORE_B64=$MARKET_B64
+
+          PLAY_KEYSTORE_PASSWORD=$PLAY_PASS
+          PLAY_KEYSTORE_B64=$PLAY_B64
+          EOF
+
+          # Generate Nostr issuer keypair (capture to file — NEVER print private key to logs!)
+          node nostr-issuer/keygen.mjs > "$WORK/nostr-issuer-keys.txt"
+          NOSTR_PUB="$(grep '^NOSTR_ISSUER_PUBKEY_HEX=' "$WORK/nostr-issuer-keys.txt" | cut -d= -f2 | tr -d '[:space:]')"
+          NOSTR_PRIV="$(grep '^NOSTR_ISSUER_PRIVKEY_HEX=' "$WORK/nostr-issuer-keys.txt" | cut -d= -f2 | tr -d '[:space:]')"
+          echo "::add-mask::$NOSTR_PRIV"
+
+          # Collect PUBLIC certificate SHA-256 fingerprints only
+          FP_STABLE="$(keytool -list -v -keystore "$WORK/mariaray.jks" -storepass "$STABLE_PASS" -alias mariaray | awk -F': ' '/SHA256:/{print $2}')"
+          FP_MARKET="$(keytool -list -v -keystore "$WORK/mariaray-market.jks" -storepass "$MARKET_PASS" -alias mariaray_market | awk -F': ' '/SHA256:/{print $2}')"
+          FP_PLAY="$(keytool -list -v -keystore "$WORK/mariaray-play.jks" -storepass "$PLAY_PASS" -alias mariaray_play | awk -F': ' '/SHA256:/{print $2}')"
+
+          # Create AES-256 password-encrypted ZIP archive (phone-friendly via ZArchiver / 7-Zip)
+          (cd "$WORK" && 7z a -tzip -mem=AES256 -mx=9 "-p${ZIP_PASSWORD}" "$OUT_ZIP" . >/dev/null)
+
+          # Show ONLY PUBLIC info in the Actions Summary (zero secrets!)
+          {
+            echo "## MariaRay Signing Keys Generated Safely"
+            echo ""
+            echo "Download the **AES-256 encrypted** artifact \`mariaray-signing-bundle\` (auto-deletes in 1 day) and open it with the password you entered (on Android use **ZArchiver**)."
+            echo ""
+            echo "### Public Nostr Issuer Key (safe to paste into \`wallets.txt\`)"
+            echo "\`\`\`env"
+            echo "NOSTR_ISSUER_PUBKEY_HEX=$NOSTR_PUB"
+            echo "\`\`\`"
+            echo ""
+            echo "### Public APK Signing SHA-256 Fingerprints"
+            echo "- **Stable (\`mariaray\`):** \`$FP_STABLE\`"
+            echo "- **Market (\`mariaray_market\`):** \`$FP_MARKET\`"
+            echo "- **Play (\`mariaray_play\`):** \`$FP_PLAY\`"
+            echo ""
+            echo "### Next Steps"
+            echo "1. Open \`GITHUB_SECRETS_TO_SAVE.txt\` inside the ZIP and save all 6 Secrets in **GitHub -> Settings -> Secrets and variables -> Actions**."
+            echo "2. Save \`mariaray-signing-bundle.zip\` in your password manager / offline backup."
+            echo "3. Delete the workflow run after downloading so the artifact is gone immediately."
+            echo "4. **NEVER** commit any \`.jks\`, password file, or \`NOSTR_ISSUER_PRIVKEY_HEX\` to Git!"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # Wipe plaintext workspace before artifact upload
+          rm -rf "$WORK"
+
+      - name: Upload AES-256 encrypted bundle (1-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: mariaray-signing-bundle
+          path: ${{ runner.temp }}/mariaray-signing-bundle.zip
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Remove temporary ZIP from runner
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/mr_keys" "${RUNNER_TEMP}/mariaray-signing-bundle.zip"

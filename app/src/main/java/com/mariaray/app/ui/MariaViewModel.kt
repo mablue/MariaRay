@@ -20,6 +20,14 @@ import com.mariaray.app.core.github.CoreReleaseChecker
 import com.mariaray.app.core.github.CoreReleaseInfo
 import com.mariaray.app.core.github.DeviceCodeInfo
 import com.mariaray.app.core.github.GitHubPublisher
+import com.mariaray.app.core.access.AccessPassManager
+import com.mariaray.app.core.access.AccessPassSnapshot
+import com.mariaray.app.core.access.AccessPlan
+import com.mariaray.app.core.access.LiveRateSnapshot
+import com.mariaray.app.core.access.PassActionResult
+import com.mariaray.app.core.access.PlanQuote
+import com.mariaray.app.core.access.PurchaseOrder
+import com.mariaray.app.core.access.WalletOption
 import com.mariaray.app.core.fuzzy.FuzzyCircleEngine
 import com.mariaray.app.core.fuzzy.FuzzyCircleSnapshot
 import com.mariaray.app.core.harvest.MultiSourceHarvester
@@ -185,6 +193,8 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val fuzzyCircle: StateFlow<FuzzyCircleSnapshot> = FuzzyCircleEngine.snapshot
+    val accessPass: StateFlow<AccessPassSnapshot> = AccessPassManager.snapshot
+    val accessPassRates: StateFlow<LiveRateSnapshot> = AccessPassManager.rates
 
     private val _currentIspKey = MutableStateFlow(AutoEvolveManager(app).detectCurrentIspKey())
     val currentIspKey: StateFlow<String> = _currentIspKey.asStateFlow()
@@ -203,6 +213,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             db.sourceDao().delete(staleEpodonios)
             // Start clean/empty with zero hardcoded default sources; load local Fuzzy Circle memory only (no network)
             FuzzyCircleEngine.ensureLoaded(app)
+            AccessPassManager.ensureLoaded(app)
             val currentPrefs = prefs.settings.first()
             if (!currentPrefs.sourcesSeeded) {
                 prefs.markSourcesSeeded()
@@ -1369,6 +1380,65 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearFuzzyExcludedKeywords() {
         FuzzyCircleEngine.clearExcludedKeywords(getApplication())
+    }
+
+    fun redeemInviteCode(raw: String): PassActionResult =
+        AccessPassManager.redeemFriendInvite(getApplication(), raw)
+
+    fun activateLicenseToken(raw: String): PassActionResult =
+        AccessPassManager.activateSignedLicense(getApplication(), raw)
+
+    fun refreshAccessPassSnapshot() {
+        AccessPassManager.refreshSnapshot()
+    }
+
+    suspend fun refreshAccessPassRates(force: Boolean = false) {
+        AccessPassManager.refreshLiveRates(force = force)
+    }
+
+    fun setManualUsdtTomanRate(raw: String): PassActionResult =
+        AccessPassManager.setManualUsdtToman(getApplication(), raw)
+
+    fun createPurchaseOrder(plan: AccessPlan, wallet: WalletOption, quote: PlanQuote): PurchaseOrder? =
+        AccessPassManager.createOrder(getApplication(), plan, wallet, quote)
+
+    fun updatePurchaseOrderTxHash(orderCode: String, txHash: String) {
+        AccessPassManager.updateOrderTxHash(getApplication(), orderCode, txHash)
+    }
+
+    fun cancelPurchaseOrder(orderCode: String) {
+        AccessPassManager.cancelOrder(getApplication(), orderCode)
+    }
+
+    suspend fun generateLightningInvoice(orderCode: String): PassActionResult =
+        AccessPassManager.generateLightningInvoiceForOrder(getApplication(), orderCode)
+
+    suspend fun verifyLightningOrder(orderCode: String): PassActionResult =
+        AccessPassManager.verifyLightningPayment(getApplication(), orderCode)
+
+    suspend fun syncAccessPassWithNostr(): PassActionResult =
+        AccessPassManager.syncWithNostr(getApplication())
+
+    suspend fun submitNostrClaim(
+        planLabel: String,
+        networkLabel: String,
+        txHash: String,
+        orderCode: String = "",
+        coinAmount: String = "",
+        tomanAmount: Long = 0L
+    ): PassActionResult = AccessPassManager.submitEncryptedNostrClaim(
+        context = getApplication(),
+        planLabel = planLabel,
+        networkLabel = networkLabel,
+        txHash = txHash,
+        orderCode = orderCode,
+        coinAmount = coinAmount,
+        tomanAmount = tomanAmount
+    )
+
+    fun shareInviteCode(context: Context) {
+        AccessPassManager.ensureLoaded(getApplication())
+        sharePlainText(context, AccessPassManager.buildShareInviteText(), "MariaRay Invite")
     }
 
     fun copyToClipboard(text: String, msg: String) {

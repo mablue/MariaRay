@@ -42,6 +42,27 @@ object Secp256k1Schnorr {
         return bytes32(p.x)
     }
 
+    /**
+     * Deterministically maps a 32-byte seed into a valid secp256k1 private scalar in [1, N-1].
+     */
+    fun derivePrivateKey(seed32: ByteArray): ByteArray {
+        val d = BigInteger(1, seed32).mod(N.subtract(BigInteger.ONE)).add(BigInteger.ONE)
+        return bytes32(d)
+    }
+
+    /**
+     * Symmetric x-only secp256k1 ECDH shared secret:
+     * x(seckey * liftX(peerPub)) == x(peerSeckey * liftX(myPub)).
+     */
+    fun ecdhSharedX(seckey32: ByteArray, peerPub32: ByteArray): ByteArray? {
+        if (seckey32.size != 32 || peerPub32.size != 32) return null
+        val d = BigInteger(1, seckey32)
+        if (d <= BigInteger.ZERO || d >= N) return null
+        val peerPoint = liftX(BigInteger(1, peerPub32)) ?: return null
+        val shared = mul(d, peerPoint) ?: return null
+        return bytes32(shared.x)
+    }
+
     fun sign(msg32: ByteArray, seckey32: ByteArray): ByteArray? {
         if (msg32.size != 32 || seckey32.size != 32) return null
         val dPrime = BigInteger(1, seckey32)

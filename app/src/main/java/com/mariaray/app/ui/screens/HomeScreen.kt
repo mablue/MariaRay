@@ -58,7 +58,9 @@ import com.mariaray.app.data.local.UserSettings
 import com.mariaray.app.data.model.ConnectionStage
 import com.mariaray.app.data.model.PipelineProgress
 import com.mariaray.app.data.model.RoutingMode
+import com.mariaray.app.core.access.AccessPassSnapshot
 import com.mariaray.app.core.fuzzy.FuzzyCircleSnapshot
+import com.mariaray.app.ui.components.AccessPassMiniCard
 import com.mariaray.app.ui.components.CircularConnectRing
 import com.mariaray.app.ui.components.FuzzyCircleMiniBadge
 import com.mariaray.app.ui.components.ServiceReachabilityBadges
@@ -78,6 +80,7 @@ fun HomeScreen(
     sourceCount: Int,
     coreCaps: CoreCapabilities,
     fuzzyCircle: FuzzyCircleSnapshot = FuzzyCircleSnapshot(),
+    accessPass: AccessPassSnapshot = AccessPassSnapshot(),
     currentLanguage: AppLanguage = AppLanguage.SYSTEM,
     onSetLanguage: (AppLanguage) -> Unit = {},
     onMainActionClick: () -> Unit,
@@ -85,6 +88,8 @@ fun HomeScreen(
     onOpenProxies: () -> Unit,
     onOpenDiscover: () -> Unit,
     onOpenLiveDebug: () -> Unit,
+    onOpenAccessPass: () -> Unit = {},
+    onQuickShareInvite: () -> Unit = {},
     onMutateDna: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -602,6 +607,12 @@ fun HomeScreen(
                 snapshot = fuzzyCircle,
                 isConnectedOrActive = progress.stage == ConnectionStage.CONNECTED || isWorking,
                 onClick = onOpenDiscover
+            )
+            Spacer(Modifier.height(10.dp))
+            AccessPassMiniCard(
+                snapshot = accessPass,
+                onOpenPass = onOpenAccessPass,
+                onQuickShare = onQuickShareInvite
             )
         }
     }

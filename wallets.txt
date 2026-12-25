@@ -1,0 +1,46 @@
+# =====================================================================
+# MariaRay Access Pass — Plans & Public Receiving Wallets Template
+# =====================================================================
+# IMPORTANT:
+# 1. Put ONLY PUBLIC receiving addresses below.
+#    NEVER place private keys, seed phrases, or mnemonic words in this file!
+# 2. Keep this file synced with app/src/main/assets/wallets.txt before building.
+# 3. For production crypto verification (automatic unlock after payment),
+#    pair these addresses with a server/webhook (e.g., BTCPay Server, Plisio,
+#    NOWPayments, or a small Cloudflare Worker) that issues Ed25519-signed
+#    license tokens (`MRL1.<payload>.<signature>`).
+# =====================================================================
+
+# --- Free Trial & Viral Referral Rewards ---
+TRIAL_DAYS=7
+REFERRAL_BONUS_DAYS=5
+MAX_REFERRAL_BONUS_DAYS=60
+
+# --- Subscription Plans (USD equivalent, shown transparently to users) ---
+PLAN_MONTHLY=3
+PLAN_QUARTERLY=8
+PLAN_YEARLY=25
+
+# --- Nostr Encrypted License & User Ledger (Public Key ONLY!) ---
+# Generate your keypair with: node nostr-issuer/keygen.mjs
+# Paste ONLY the 64-hex PUBLIC key below. NEVER put your private nsec/key here!
+NOSTR_ISSUER_PUBKEY_HEX=CHANGE_ME_64_HEX_NOSTR_PUBKEY
+NOSTR_LICENSE_RELAYS=wss://nos.lol,wss://relay.primal.net,wss://relay.damus.io
+
+# --- Optional Ed25519 Public Key (Base64 X.509/SPKI) for Offline License Check ---
+# Keep the matching PRIVATE signing key strictly on your private server!
+LICENSE_PUBLIC_KEY_B64=CHANGE_ME_ED25519_PUBLIC_KEY
+
+# --- Lightning / Nostr Zaps (Public Lightning Address ONLY, e.g. you@coinos.io or you@blink.sv) ---
+# NOTE: Do NOT paste a one-time `lnbc1...` invoice here — use your permanent `name@domain` address.
+LIGHTNING_ADDRESS=CHANGE_ME_NAME@coinos.io
+
+# --- Public Receiving Wallet Addresses ---
+USDT_TON=UQD10WLrQXN104eQpEMXFHKmaWgJl3DbmrvA2kjeCTlTDIkA
+TON=UQD10WLrQXN104eQpEMXFHKmaWgJl3DbmrvA2kjeCTlTDIkA
+USDT_TRC20=TN2fCJKg34AEXT2bdsxJLUi1CRR6Xpggqw
+USDT_BEP20=0xdE91916EBa237A670aF03ff26b94942CFBf28131
+USDT_SOL=4F67miRfSANrzLVVtf6Zasba5gYhbG96UdyefPHk3ohr
+SOL=4F67miRfSANrzLVVtf6Zasba5gYhbG96UdyefPHk3ohr
+LTC=ltc1q6gqlqcnczmwr5h3wtachjdg8036kumhuw85mxr
+BTC=bc1q9v52uexfddc0e8l2t5jhsud5nmyldrpsdsu378

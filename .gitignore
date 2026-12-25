@@ -8,3 +8,11 @@ local.properties
 *.hprof
 app/build/
 app/src/main/jniLibs/
+
+# Secrets & signing keys — never commit to public repos!
+.env
+nostr-issuer/.env
+keystore/*.jks
+keystore/*-password.txt
+*.jks
+*-password.txt

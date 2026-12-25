@@ -43,10 +43,38 @@ jobs:
 
       - name: Load keystores, mariaray-config.txt & verify fingerprints
         env:
+          STABLE_KEYSTORE_B64: ${{ secrets.STABLE_KEYSTORE_B64 }}
+          STABLE_KEYSTORE_PASSWORD: ${{ secrets.STABLE_KEYSTORE_PASSWORD }}
+          MARKET_KEYSTORE_B64: ${{ secrets.MARKET_KEYSTORE_B64 }}
+          MARKET_KEYSTORE_PASSWORD: ${{ secrets.MARKET_KEYSTORE_PASSWORD }}
+          PLAY_KEYSTORE_B64: ${{ secrets.PLAY_KEYSTORE_B64 }}
+          PLAY_KEYSTORE_PASSWORD: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
           GH_STORE_PASS: ${{ secrets.STORE_PASSWORD }}
           GH_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          mkdir -p keystore
+
+          # Restore keystores & passwords from GitHub Secrets when excluded by .gitignore
+          if [ ! -f keystore/mariaray.jks ] && [ -n "${STABLE_KEYSTORE_B64:-}" ]; then
+            printf '%s' "$STABLE_KEYSTORE_B64" | base64 -d > keystore/mariaray.jks
+          fi
+          if [ ! -f keystore/mariaray-keystore-password.txt ] && [ -n "${STABLE_KEYSTORE_PASSWORD:-}" ]; then
+            printf '%s' "$STABLE_KEYSTORE_PASSWORD" > keystore/mariaray-keystore-password.txt
+          fi
+          if [ ! -f keystore/mariaray-market.jks ] && [ -n "${MARKET_KEYSTORE_B64:-}" ]; then
+            printf '%s' "$MARKET_KEYSTORE_B64" | base64 -d > keystore/mariaray-market.jks
+          fi
+          if [ ! -f keystore/mariaray-market-password.txt ] && [ -n "${MARKET_KEYSTORE_PASSWORD:-}" ]; then
+            printf '%s' "$MARKET_KEYSTORE_PASSWORD" > keystore/mariaray-market-password.txt
+          fi
+          if [ ! -f keystore/mariaray-play.jks ] && [ -n "${PLAY_KEYSTORE_B64:-}" ]; then
+            printf '%s' "$PLAY_KEYSTORE_B64" | base64 -d > keystore/mariaray-play.jks
+          fi
+          if [ ! -f keystore/mariaray-play-password.txt ] && [ -n "${PLAY_KEYSTORE_PASSWORD:-}" ]; then
+            printf '%s' "$PLAY_KEYSTORE_PASSWORD" > keystore/mariaray-play-password.txt
+          fi
+
           for f in \
             keystore/mariaray.jks \
             keystore/mariaray-keystore-password.txt \
@@ -56,7 +84,7 @@ jobs:
             keystore/mariaray-play-password.txt \
             mariaray-config.txt; do
             if [ ! -f "$f" ]; then
-              echo "::error::Missing required signing file: $f"
+              echo "::error::Missing required signing file: $f (add the matching GitHub Actions Secret)"
               exit 1
             fi
           done

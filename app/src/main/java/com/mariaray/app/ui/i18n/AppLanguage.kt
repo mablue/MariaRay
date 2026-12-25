@@ -39,6 +39,65 @@ enum class AppLanguage(
     }
 }
 
+data class FuzzyStrings(
+    val title: String = "Fuzzy Tree Brain",
+    val coreLoopActive: String = "Core loop • 5-ring learning",
+    val exploringOutward: String = "Exploring outward • inward agg",
+    val idleZeroDrain: String = "Idle • zero background drain",
+    val targetKeywordsTitle: String = "Target Name Keywords (K)",
+    val blacklistTitle: String = "Excluded Keywords (K-)",
+    val includeTab: String = "Priority",
+    val excludeTab: String = "Exclude",
+    val includeHint: String = "e.g. de, gemini, vip, hetzner",
+    val excludeHint: String = "e.g. expired, test, cn, ru",
+    val learnedLabel: String = "Learned:",
+    val ringEmptyHint: String = "No data yet — connects will teach this ring.",
+    val ringCoreTitle: String = "Proxy Core (P)",
+    val ringAlgoTitle: String = "Algorithms (A)",
+    val ringSourceTitle: String = "Sources (S)",
+    val ringQueryTitle: String = "Queries (Q)",
+    val evolveQueriesDesc: String = "Synthesize new fuzzy queries",
+    val ringQueryEvolvedFmt: String = "Queries (Q) • +%d ✦"
+)
+
+data class AccessPassStrings(
+    val title: String = "Access Pass",
+    val statusTrialFmt: String = "Free Trial • %dd left",
+    val statusBonusFmt: String = "Bonus Days • %dd left",
+    val statusProFmt: String = "Pro • %dd left",
+    val statusExpired: String = "Pass expired • Invite or upgrade",
+    val quickInvite: String = "Invite +%dd",
+    val deviceIdLabel: String = "Device ID",
+    val tabInvite: String = "Free Days",
+    val tabPlans: String = "Pro Plans",
+    val yourInviteCode: String = "Your Invite Code",
+    val shareInviteButton: String = "Share App & Earn Free Days",
+    val inviteProgressFmt: String = "Bonus earned: %d / %d days",
+    val inviteHowItWorks: String = "Share your code with friends — each valid code unlocks bonus days without needing any chat account.",
+    val redeemFriendLabel: String = "Have a friend's invite code?",
+    val redeemHint: String = "INV-XXXXXX",
+    val redeemButton: String = "Apply",
+    val alreadyRedeemed: String = "Friend invite bonus already redeemed on this device.",
+    val plansIntro: String = "Transparent plans bound directly to your Device ID — even if you reinstall or reset chat keys.",
+    val planMonthly: String = "Monthly",
+    val planQuarterly: String = "3 Months",
+    val planYearly: String = "Yearly",
+    val daysFmt: String = "%d days",
+    val selectNetwork: String = "Select payment network",
+    val walletPlaceholderNote: String = "Template addresses detected — replace CHANGE_ME values in wallets.txt before accepting payments.",
+    val paymentVerifyNote: String = "After transferring the exact plan amount, enter the signed activation key issued by the payment verifier.",
+    val licenseLabel: String = "Activation Key (MRL1...)",
+    val activateButton: String = "Activate",
+    val licenseKeyMissingNote: String = "Verification public key is not configured in wallets.txt yet.",
+    val showQr: String = "QR",
+    val nostrLedgerTitle: String = "Nostr Encrypted Ledger",
+    val nostrSyncButton: String = "Sync Pass",
+    val nostrClaimButton: String = "Send Encrypted Claim",
+    val nostrTxHint: String = "Optional payment TxHash / note",
+    val nostrNotConfigured: String = "Set NOSTR_ISSUER_PUBKEY_HEX (public key only) in wallets.txt to enable encrypted Nostr sync.",
+    val nostrCopyDevKey: String = "Copy Device Key"
+)
+
 data class AppStrings(
     val languageCode: String,
     val navHome: String,
@@ -276,26 +335,6 @@ data class AppStrings(
     val liveDebugSubtitleFmt: String,
     val selfTest: String,
 
-    // 5-Ring Fuzzy Tree Brain
-    val fuzzyTitle: String = "Fuzzy Tree Brain",
-    val fuzzyCoreLoopActive: String = "Core loop • 5-ring learning",
-    val fuzzyExploringOutward: String = "Exploring outward • inward agg",
-    val fuzzyIdleZeroDrain: String = "Idle • zero background drain",
-    val fuzzyTargetKeywordsTitle: String = "Target Name Keywords (K)",
-    val fuzzyBlacklistTitle: String = "Excluded Keywords (K-)",
-    val fuzzyIncludeTab: String = "Priority",
-    val fuzzyExcludeTab: String = "Exclude",
-    val fuzzyIncludeHint: String = "e.g. de, gemini, vip, hetzner",
-    val fuzzyExcludeHint: String = "e.g. expired, test, cn, ru",
-    val fuzzyLearnedLabel: String = "Learned:",
-    val fuzzyRingEmptyHint: String = "No data yet — connects will teach this ring.",
-    val fuzzyRingCoreTitle: String = "Proxy Core (P)",
-    val fuzzyRingAlgoTitle: String = "Algorithms (A)",
-    val fuzzyRingSourceTitle: String = "Sources (S)",
-    val fuzzyRingQueryTitle: String = "Queries (Q)",
-    val fuzzyEvolveQueriesDesc: String = "Synthesize new fuzzy queries",
-    val fuzzyRingQueryEvolvedFmt: String = "Queries (Q) • +%d ✦",
-
     // Localized enum renderers
     val routingLabels: Map<RoutingMode, Pair<String, String>>,
     val stageLabels: Map<ConnectionStage, String>,
@@ -303,8 +342,62 @@ data class AppStrings(
     val sortFactorLabels: Map<ProxySortFactor, Pair<String, String>>,
     val combineMethodLabels: Map<TwoFactorCombineMethod, Pair<String, String>>,
     val skinLabels: Map<ChameleonSkin, String>,
-    val desyncLabels: Map<DesyncMode, String>
+    val desyncLabels: Map<DesyncMode, String>,
+
+    // Grouped sub-objects keep AppStrings constructor well under ART's 255-argument limit
+    val fuzzy: FuzzyStrings = FuzzyStrings(),
+    val pass: AccessPassStrings = AccessPassStrings()
 ) {
+    // 5-Ring Fuzzy Tree Brain delegates
+    val fuzzyTitle: String get() = fuzzy.title
+    val fuzzyCoreLoopActive: String get() = fuzzy.coreLoopActive
+    val fuzzyExploringOutward: String get() = fuzzy.exploringOutward
+    val fuzzyIdleZeroDrain: String get() = fuzzy.idleZeroDrain
+    val fuzzyTargetKeywordsTitle: String get() = fuzzy.targetKeywordsTitle
+    val fuzzyBlacklistTitle: String get() = fuzzy.blacklistTitle
+    val fuzzyIncludeTab: String get() = fuzzy.includeTab
+    val fuzzyExcludeTab: String get() = fuzzy.excludeTab
+    val fuzzyIncludeHint: String get() = fuzzy.includeHint
+    val fuzzyExcludeHint: String get() = fuzzy.excludeHint
+    val fuzzyLearnedLabel: String get() = fuzzy.learnedLabel
+    val fuzzyRingEmptyHint: String get() = fuzzy.ringEmptyHint
+    val fuzzyRingCoreTitle: String get() = fuzzy.ringCoreTitle
+    val fuzzyRingAlgoTitle: String get() = fuzzy.ringAlgoTitle
+    val fuzzyRingSourceTitle: String get() = fuzzy.ringSourceTitle
+    val fuzzyRingQueryTitle: String get() = fuzzy.ringQueryTitle
+    val fuzzyEvolveQueriesDesc: String get() = fuzzy.evolveQueriesDesc
+    val fuzzyRingQueryEvolvedFmt: String get() = fuzzy.ringQueryEvolvedFmt
+
+    // Access Pass & Invite Rewards delegates
+    val passTitle: String get() = pass.title
+    val passStatusTrialFmt: String get() = pass.statusTrialFmt
+    val passStatusBonusFmt: String get() = pass.statusBonusFmt
+    val passStatusProFmt: String get() = pass.statusProFmt
+    val passStatusExpired: String get() = pass.statusExpired
+    val passQuickInvite: String get() = pass.quickInvite
+    val passDeviceIdLabel: String get() = pass.deviceIdLabel
+    val passTabInvite: String get() = pass.tabInvite
+    val passTabPlans: String get() = pass.tabPlans
+    val passYourInviteCode: String get() = pass.yourInviteCode
+    val passShareInviteButton: String get() = pass.shareInviteButton
+    val passInviteProgressFmt: String get() = pass.inviteProgressFmt
+    val passInviteHowItWorks: String get() = pass.inviteHowItWorks
+    val passRedeemFriendLabel: String get() = pass.redeemFriendLabel
+    val passRedeemHint: String get() = pass.redeemHint
+    val passRedeemButton: String get() = pass.redeemButton
+    val passAlreadyRedeemed: String get() = pass.alreadyRedeemed
+    val passPlansIntro: String get() = pass.plansIntro
+    val passPlanMonthly: String get() = pass.planMonthly
+    val passPlanQuarterly: String get() = pass.planQuarterly
+    val passPlanYearly: String get() = pass.planYearly
+    val passDaysFmt: String get() = pass.daysFmt
+    val passSelectNetwork: String get() = pass.selectNetwork
+    val passWalletPlaceholderNote: String get() = pass.walletPlaceholderNote
+    val passPaymentVerifyNote: String get() = pass.paymentVerifyNote
+    val passLicenseLabel: String get() = pass.licenseLabel
+    val passActivateButton: String get() = pass.activateButton
+    val passLicenseKeyMissingNote: String get() = pass.licenseKeyMissingNote
+    val passShowQr: String get() = pass.showQr
     fun routingLabel(mode: RoutingMode): String = routingLabels[mode]?.first ?: mode.label
     fun routingSubtitle(mode: RoutingMode): String = routingLabels[mode]?.second ?: mode.subtitle
     fun stageLabel(stage: ConnectionStage): String = stageLabels[stage] ?: stage.label
