@@ -50,15 +50,26 @@ jobs:
           mkdir -p keystore
 
           # Restore single signing key from GitHub Secrets when excluded by .gitignore
-          if [ ! -f keystore/mariaray.jks ] && [ -n "${STABLE_KEYSTORE_B64:-}" ]; then
-            printf '%s' "$STABLE_KEYSTORE_B64" | base64 -d > keystore/mariaray.jks
-          fi
           if [ ! -f keystore/mariaray-keystore-password.txt ] && [ -n "${STABLE_KEYSTORE_PASSWORD:-}" ]; then
-            printf '%s' "$STABLE_KEYSTORE_PASSWORD" > keystore/mariaray-keystore-password.txt
+            CLEAN_PASS="$(printf '%s' "$STABLE_KEYSTORE_PASSWORD" | tr -d '[:space:]')"
+            # Handle accidental copy-paste of "STABLE_KEYSTORE_PASSWORD=..."
+            CLEAN_PASS="${CLEAN_PASS#STABLE_KEYSTORE_PASSWORD=}"
+            echo "::add-mask::$CLEAN_PASS"
+            printf '%s' "$CLEAN_PASS" > keystore/mariaray-keystore-password.txt
           fi
 
-          if [ ! -f keystore/mariaray.jks ] || [ ! -f keystore/mariaray-keystore-password.txt ]; then
-            echo "::error::Missing STABLE_KEYSTORE_B64 or STABLE_KEYSTORE_PASSWORD secret! Run 'Generate Single Release Key & Nostr Issuer Keypair' workflow first."
+          if [ ! -f keystore/mariaray.jks ] && [ -n "${STABLE_KEYSTORE_B64:-}" ]; then
+            CLEAN_B64="$(printf '%s' "$STABLE_KEYSTORE_B64" | tr -d '[:space:]')"
+            # Handle accidental copy-paste of "STABLE_KEYSTORE_B64=..."
+            CLEAN_B64="${CLEAN_B64#STABLE_KEYSTORE_B64=}"
+            if ! printf '%s' "$CLEAN_B64" | base64 -d > keystore/mariaray.jks 2>/tmp/b64_err.txt; then
+              echo "::error::STABLE_KEYSTORE_B64 is not valid Base64 ($(cat /tmp/b64_err.txt)). Make sure you copied the ENTIRE value without cutting it off."
+              exit 1
+            fi
+          fi
+
+          if [ ! -s keystore/mariaray.jks ] || [ ! -s keystore/mariaray-keystore-password.txt ]; then
+            echo "::error::Missing or empty STABLE_KEYSTORE_B64 / STABLE_KEYSTORE_PASSWORD secret! Run 'Generate Single Release Key & Nostr Issuer Keypair' workflow first."
             exit 1
           fi
 
@@ -72,7 +83,20 @@ jobs:
 
           STABLE_PASS=$(tr -d '[:space:]' < keystore/mariaray-keystore-password.txt)
           echo "::add-mask::$STABLE_PASS"
-          keytool -list -v -keystore keystore/mariaray.jks -storepass "$STABLE_PASS" -alias mariaray | grep -E "Alias name:|SHA256:"
+          echo "Keystore file size: $(wc -c < keystore/mariaray.jks) bytes (expected ~2500-3500 bytes)"
+          echo "Password length: ${#STABLE_PASS} chars (generated key uses 32 chars)"
+
+          if ! KEYTOOL_OUT=$(keytool -list -v -keystore keystore/mariaray.jks -storepass "$STABLE_PASS" -alias mariaray 2>&1); then
+            echo "::error::keytool failed to open keystore/mariaray.jks with alias 'mariaray'."
+            printf '%s\n' "$KEYTOOL_OUT"
+            # Check if keystore opens without specifying alias (helps spot wrong alias vs wrong password/corrupted b64)
+            if LIST_OUT=$(keytool -list -keystore keystore/mariaray.jks -storepass "$STABLE_PASS" 2>&1); then
+              echo "Keystore opened without -alias! Available entries:"
+              printf '%s\n' "$LIST_OUT" | grep -E "Keystore|PrivateKeyEntry|Entry type|Your keystore" || printf '%s\n' "$LIST_OUT"
+            fi
+            exit 1
+          fi
+          printf '%s\n' "$KEYTOOL_OUT" | grep -E "Alias name:|SHA256:" || printf '%s\n' "$KEYTOOL_OUT" | head -n 20
 
       - name: Inject optional public config Secrets into assets/wallets.txt
         env:

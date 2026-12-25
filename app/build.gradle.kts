@@ -47,6 +47,11 @@ android {
         buildConfigField("String", "TARGET_STORE", "\"$targetStore\"")
     }
 
+    fun optionalKeystorePassword(fileName: String): String {
+        val f = file("${rootDir}/keystore/$fileName")
+        return if (f.exists()) f.readText().trim() else ""
+    }
+
     signingConfigs {
         create("debugConfig") {
             storeFile = file("${rootDir}/debug.keystore")
@@ -56,21 +61,21 @@ android {
         }
         create("stable") {
             storeFile = file("${rootDir}/keystore/mariaray.jks")
-            storePassword = file("${rootDir}/keystore/mariaray-keystore-password.txt").readText().trim()
+            storePassword = optionalKeystorePassword("mariaray-keystore-password.txt")
             keyAlias = "mariaray"
-            keyPassword = file("${rootDir}/keystore/mariaray-keystore-password.txt").readText().trim()
+            keyPassword = optionalKeystorePassword("mariaray-keystore-password.txt")
         }
         create("market") {
             storeFile = file("${rootDir}/keystore/mariaray-market.jks")
-            storePassword = file("${rootDir}/keystore/mariaray-market-password.txt").readText().trim()
+            storePassword = optionalKeystorePassword("mariaray-market-password.txt")
             keyAlias = "mariaray_market"
-            keyPassword = file("${rootDir}/keystore/mariaray-market-password.txt").readText().trim()
+            keyPassword = optionalKeystorePassword("mariaray-market-password.txt")
         }
         create("play") {
             storeFile = file("${rootDir}/keystore/mariaray-play.jks")
-            storePassword = file("${rootDir}/keystore/mariaray-play-password.txt").readText().trim()
+            storePassword = optionalKeystorePassword("mariaray-play-password.txt")
             keyAlias = "mariaray_play"
-            keyPassword = file("${rootDir}/keystore/mariaray-play-password.txt").readText().trim()
+            keyPassword = optionalKeystorePassword("mariaray-play-password.txt")
         }
     }
 
