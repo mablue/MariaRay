@@ -429,6 +429,162 @@ object UnifiedConfigParser {
         )
     }
 
+    data class BatchOutboundEntry(
+        val proxy: ParsedProxy,
+        val localPort: Int,
+        val overrideHost: String? = null,
+        val overridePort: Int? = null
+    )
+
+    /**
+     * Builds ONE sing-box JSON config exposing N local SOCKS5 ports mapped 1-to-1 to N proxy
+     * outbounds (`in_i` -> `out_i`). Lets a single OS process verify 24–36 proxies in parallel,
+     * eliminating per-proxy Go runtime cold-start overhead on huge 1,500+ node subscriptions.
+     */
+    fun toSingBoxBatchConfig(
+        entries: List<BatchOutboundEntry>,
+        defaultFingerprint: String = "chrome"
+    ): Pair<String, List<BatchOutboundEntry>>? {
+        if (entries.isEmpty()) return null
+        val inbounds = JSONArray()
+        val outbounds = JSONArray()
+        val rules = JSONArray()
+        val accepted = ArrayList<BatchOutboundEntry>(entries.size)
+
+        entries.forEachIndexed { idx, entry ->
+            if (entry.proxy.protocol == ProxyProtocol.WIREGUARD) return@forEachIndexed
+            val ob = buildSingBoxOutbound(entry.proxy, defaultFingerprint) ?: return@forEachIndexed
+            val inTag = "in_$idx"
+            val outTag = "out_$idx"
+            ob.put("tag", outTag)
+            if (!entry.overrideHost.isNullOrBlank() && entry.overridePort != null && entry.overridePort in 1..65535) {
+                ob.put("server", entry.overrideHost)
+                ob.put("server_port", entry.overridePort)
+            }
+            inbounds.put(
+                JSONObject().apply {
+                    put("type", "socks")
+                    put("tag", inTag)
+                    put("listen", "127.0.0.1")
+                    put("listen_port", entry.localPort)
+                }
+            )
+            outbounds.put(ob)
+            rules.put(
+                JSONObject().apply {
+                    put("inbound", JSONArray().put(inTag))
+                    put("outbound", outTag)
+                }
+            )
+            accepted.add(entry)
+        }
+        if (accepted.isEmpty()) return null
+        outbounds.put(JSONObject().put("type", "direct").put("tag", "direct"))
+
+        val root = JSONObject().apply {
+            put("log", JSONObject().put("level", "error"))
+            put(
+                "dns",
+                JSONObject().apply {
+                    put(
+                        "servers",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("tag", "local-dns")
+                                .put("type", "local")
+                        )
+                    )
+                    put("final", "local-dns")
+                }
+            )
+            put("inbounds", inbounds)
+            put("outbounds", outbounds)
+            put(
+                "route",
+                JSONObject().apply {
+                    put("rules", rules)
+                    put("default_domain_resolver", "local-dns")
+                    put("final", "direct")
+                }
+            )
+        }
+        return root.toString() to accepted
+    }
+
+    /**
+     * Builds ONE xray JSON config exposing N local SOCKS5 ports mapped 1-to-1 to N proxy
+     * outbounds (`in_i` -> `out_i`) for high-throughput batch verification.
+     */
+    fun toXrayBatchConfig(
+        entries: List<BatchOutboundEntry>,
+        defaultFingerprint: String = "chrome"
+    ): Pair<String, List<BatchOutboundEntry>>? {
+        if (entries.isEmpty()) return null
+        val inbounds = JSONArray()
+        val outbounds = JSONArray()
+        val rules = JSONArray()
+        val accepted = ArrayList<BatchOutboundEntry>(entries.size)
+
+        entries.forEachIndexed { idx, entry ->
+            val ob = when (entry.proxy.protocol) {
+                ProxyProtocol.SHADOWSOCKS -> buildXrayShadowsocks(entry.proxy.rawUri)
+                ProxyProtocol.VMESS -> buildXrayVmess(entry.proxy.rawUri, defaultFingerprint)
+                ProxyProtocol.TROJAN -> buildXrayTrojan(entry.proxy.rawUri, defaultFingerprint)
+                ProxyProtocol.VLESS -> buildXrayVless(entry.proxy.rawUri, defaultFingerprint)
+                ProxyProtocol.SOCKS -> buildXraySocks(entry.proxy, entry.proxy.rawUri)
+                else -> null
+            } ?: return@forEachIndexed
+            val inTag = "in_$idx"
+            val outTag = "out_$idx"
+            ob.put("tag", outTag)
+            if (!entry.overrideHost.isNullOrBlank() && entry.overridePort != null && entry.overridePort in 1..65535) {
+                val settingsObj = ob.optJSONObject("settings")
+                settingsObj?.optJSONArray("servers")?.optJSONObject(0)?.apply {
+                    put("address", entry.overrideHost)
+                    put("port", entry.overridePort)
+                }
+                settingsObj?.optJSONArray("vnext")?.optJSONObject(0)?.apply {
+                    put("address", entry.overrideHost)
+                    put("port", entry.overridePort)
+                }
+            }
+            inbounds.put(
+                JSONObject().apply {
+                    put("tag", inTag)
+                    put("port", entry.localPort)
+                    put("listen", "127.0.0.1")
+                    put("protocol", "socks")
+                    put("settings", JSONObject().put("auth", "noauth").put("udp", true))
+                }
+            )
+            outbounds.put(ob)
+            rules.put(
+                JSONObject().apply {
+                    put("type", "field")
+                    put("inboundTag", JSONArray().put(inTag))
+                    put("outboundTag", outTag)
+                }
+            )
+            accepted.add(entry)
+        }
+        if (accepted.isEmpty()) return null
+        outbounds.put(JSONObject().put("protocol", "freedom").put("tag", "direct"))
+
+        val root = JSONObject().apply {
+            put("log", JSONObject().put("loglevel", "error"))
+            put("inbounds", inbounds)
+            put("outbounds", outbounds)
+            put(
+                "routing",
+                JSONObject().apply {
+                    put("domainStrategy", "AsIs")
+                    put("rules", rules)
+                }
+            )
+        }
+        return root.toString() to accepted
+    }
+
     fun toSingBoxTunConfig(
         link: String,
         @Suppress("UNUSED_PARAMETER") tunFd: Int,

@@ -12,9 +12,6 @@
   <a href="https://github.com/mablue/MariaRay/releases/latest">
     <img src="https://img.shields.io/badge/Download-Latest%20APK-34D399?style=for-the-badge&logo=android&logoColor=060811" alt="Download Latest APK" />
   </a>
-  <a href="https://mablue.github.io/MariaRay/">
-    <img src="https://img.shields.io/badge/Website-Live%20Site-22D3EE?style=for-the-badge&labelColor=0E1528" alt="Website" />
-  </a>
   <a href="obtainium://add/https://github.com/mablue/MariaRay">
     <img src="https://img.shields.io/badge/Obtainium-Auto%20Update-8B5CF6?style=for-the-badge&labelColor=0E1528" alt="Obtainium Auto-Update" />
   </a>
@@ -68,7 +65,7 @@
 
 ## 📥 دانلود مستقیم | Download APKs
 
-آخرین نسخه امضاشده را از **[وب‌سایت MariaRay](https://mablue.github.io/MariaRay/)** یا صفحه **[GitHub Releases](https://github.com/mablue/MariaRay/releases/latest)** دریافت کنید (یا لینک را با **[Obtainium](obtainium://add/https://github.com/mablue/MariaRay)** برای آپدیت خودکار اضافه کنید):
+آخرین نسخه امضاشده را از صفحه **[GitHub Releases](https://github.com/mablue/MariaRay/releases/latest)** دریافت کنید (یا لینک را با **[Obtainium](obtainium://add/https://github.com/mablue/MariaRay)** برای آپدیت خودکار اضافه کنید):
 
 | فایل (File) | پلتفرم / مناسب برای (Platform / Best For) |
 | :--- | :--- |

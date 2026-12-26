@@ -1,4 +1,4 @@
-name: Build & Publish MariaRay (All Platforms + Site)
+name: Build & Publish MariaRay (All Platforms)
 
 on:
   push:
@@ -10,8 +10,6 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 concurrency:
   group: mariaray-ci-${{ github.ref }}
@@ -612,39 +610,3 @@ jobs:
           prerelease: true
           make_latest: "true"
           files: dist-release/*
-
-  # ------------------------------------------------------------------
-  # 7. Deploy GitHub Pages Landing Site
-  # ------------------------------------------------------------------
-  deploy-pages:
-    name: Deploy Landing Site
-    if: github.event_name != 'pull_request'
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Assemble static site (docs + screenshots)
-        run: |
-          rm -rf _site
-          mkdir -p _site/screenshots
-          cp -r docs/* _site/
-          cp screenshots/*.png _site/screenshots/
-          touch _site/.nojekyll
-
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
-        with:
-          enablement: true
-
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4

@@ -28,7 +28,7 @@ data class ClassifiedSubscription(
 
 object SubscriptionContentParser {
 
-    const val DEFAULT_MAX_BODY_BYTES = 1_572_864 // 1.5 MB cap prevents OOM & SQLite blob bloat
+    const val DEFAULT_MAX_BODY_BYTES = 4_194_304 // 4 MB cap handles huge 1,500–4,000+ node subscriptions without truncation
 
     private val PLACEHOLDER_HOSTS = setOf(
         "example.com", "example.org", "example.net", "yourdomain.com", "your-domain.com",

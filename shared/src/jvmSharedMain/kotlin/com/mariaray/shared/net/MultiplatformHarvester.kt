@@ -1032,7 +1032,7 @@ object MultiplatformHarvester {
         }
     }.getOrDefault("" to 0)
 
-    fun readResponseBounded(resp: Response, maxBytes: Int = 1_572_864): String {
+    fun readResponseBounded(resp: Response, maxBytes: Int = 4_194_304): String {
         val body = resp.body ?: return ""
         return runCatching {
             body.byteStream().use { input ->

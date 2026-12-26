@@ -108,17 +108,17 @@ private data class SignedLicensePayload(
 )
 
 data class AccessPassSnapshot(
-    val status: AccessPassStatus = AccessPassStatus.TRIAL,
+    val status: AccessPassStatus = AccessPassStatus.PRO,
     val deviceCode: String = "MR-0000-0000",
     val inviteCode: String = "INV-000000",
-    val daysRemaining: Int = 7,
+    val daysRemaining: Int = 0,
     val expiresAtMs: Long = 0L,
-    val trialDays: Int = 7,
-    val referralBonusDaysPerInvite: Int = 5,
+    val trialDays: Int = 0,
+    val referralBonusDaysPerInvite: Int = 0,
     val referralDaysEarned: Int = 0,
-    val maxReferralBonusDays: Int = 60,
+    val maxReferralBonusDays: Int = 0,
     val hasRedeemedFriendCode: Boolean = false,
-    val proPlanLabel: String = "",
+    val proPlanLabel: String = "Free Unlimited",
     val plans: List<AccessPlan> = emptyList(),
     val wallets: List<WalletOption> = emptyList(),
     val isLicenseVerifierConfigured: Boolean = false,
@@ -131,7 +131,7 @@ data class AccessPassSnapshot(
     val manualUsdtToman: Double = 0.0,
     val orders: List<PurchaseOrder> = emptyList()
 ) {
-    val isAccessActive: Boolean get() = status != AccessPassStatus.EXPIRED
+    val isAccessActive: Boolean get() = true
     val hasAnyRealWallet: Boolean get() = wallets.any { !it.isPlaceholder }
     val activeOrder: PurchaseOrder?
         get() = orders.firstOrNull { it.status == OrderStatus.PENDING_TRANSFER || it.status == OrderStatus.CLAIM_SENT }
@@ -437,12 +437,11 @@ object AccessPassManager {
             val ids = deriveStableDeviceCodes(appCtx, salt)
             deviceCode = ids.first
             inviteCode = ids.second
-            val nostrSeed = deriveDeviceSeed(appCtx, salt)
-            val nostrKp = NostrLicenseLedger.deriveDeviceKeypair(nostrSeed)
-            deviceNostrPriv32 = nostrKp.first
-            deviceNostrPubkeyHex = nostrKp.second
+            // Nostr is reserved strictly for the Mesh & Communications tab — never used for licensing.
+            deviceNostrPriv32 = ByteArray(0)
+            deviceNostrPubkeyHex = ""
 
-            if (raw == null || parsed.installSalt.isBlank() || parsed.trialExpiresAtMs <= 0L) {
+            if (raw == null || parsed.installSalt.isBlank()) {
                 saveLocked(appCtx)
             }
             loaded = true
@@ -629,113 +628,17 @@ object AccessPassManager {
     }
 
     /**
-     * Queries configured Nostr relays for issuer-signed, device-encrypted `kind: 30078` license events.
-     * Strictly verifies BIP-340 Schnorr signature + ECDH AES-256-GCM decryption before updating pass state.
+     * Disabled: MariaRay is completely free with no license limits.
+     * Nostr is strictly reserved for the Mesh & Communications tab.
      */
     suspend fun syncWithNostr(context: Context?): PassActionResult {
         ensureLoaded(context)
-        val appCtx = context?.applicationContext ?: return PassActionResult.Error("Context unavailable")
-        val issuer = nostrIssuerPubkeyHex
-        if (!NostrLicenseLedger.isValidPubkeyHex(issuer)) {
-            return PassActionResult.Error("NOSTR_ISSUER_PUBKEY_HEX is not configured in wallets.txt yet")
-        }
-        val priv = deviceNostrPriv32
-        if (priv.size != 32) return PassActionResult.Error("Device Nostr key unavailable")
-
-        val verified = NostrLicenseLedger.fetchLatestVerifiedLicense(
-            relays = nostrRelays,
-            issuerPubHex = issuer,
-            deviceCode = deviceCode,
-            devicePriv32 = priv
-        )
-        val now = System.currentTimeMillis()
-        synchronized(lock) {
-            if (verified == null) {
-                persisted = persisted.copy(
-                    lastNostrSyncMs = now,
-                    lastNostrStatus = "No signed license found on relays"
-                )
-                saveLocked(appCtx)
-                publishLocked(now)
-                return PassActionResult.Error("No signed license record found on Nostr relays yet")
-            }
-            val rec = verified.record
-            val tokenId = "nostr:" + rec.id.ifBlank { verified.eventId.take(16) }
-            if (rec.revoked) {
-                if (verified.createdAtSec >= persisted.lastNostrVerifiedAtSec) {
-                    persisted = persisted.copy(
-                        proExpiresAtMs = 0L,
-                        proPlanLabel = "",
-                        lastNostrVerifiedAtSec = verified.createdAtSec,
-                        lastNostrSyncMs = now,
-                        lastNostrStatus = "License revoked by issuer"
-                    )
-                    saveLocked(appCtx)
-                    publishLocked(now)
-                }
-                return PassActionResult.Error("This license was revoked by the issuer")
-            }
-            if (verified.createdAtSec < persisted.lastNostrVerifiedAtSec) {
-                persisted = persisted.copy(lastNostrSyncMs = now, lastNostrStatus = "Ignored older Nostr event")
-                saveLocked(appCtx)
-                publishLocked(now)
-                return PassActionResult.Error("Ignored older license event")
-            }
-            if (tokenId in persisted.appliedLicenseIds) {
-                persisted = persisted.copy(lastNostrSyncMs = now, lastNostrStatus = "Up to date (verified)")
-                saveLocked(appCtx)
-                publishLocked(now)
-                return PassActionResult.Success("Nostr license already synced & verified")
-            }
-            val newIds = (persisted.appliedLicenseIds + tokenId).takeLast(32)
-            if (rec.bonusDays > 0) {
-                val capped = (persisted.referralBonusDays + rec.bonusDays).coerceAtMost(maxReferralDays)
-                persisted = persisted.copy(
-                    referralBonusDays = capped,
-                    appliedLicenseIds = newIds,
-                    lastNostrVerifiedAtSec = verified.createdAtSec,
-                    lastNostrSyncMs = now,
-                    lastNostrStatus = "+${rec.bonusDays}d verified via Nostr"
-                )
-                saveLocked(appCtx)
-                publishLocked(now)
-                return PassActionResult.Success("+${rec.bonusDays} bonus days verified via Nostr!")
-            }
-            val expMs = rec.exp * 1000L
-            if (expMs <= now) {
-                persisted = persisted.copy(
-                    lastNostrVerifiedAtSec = verified.createdAtSec,
-                    lastNostrSyncMs = now,
-                    lastNostrStatus = "Verified license expired"
-                )
-                saveLocked(appCtx)
-                publishLocked(now)
-                return PassActionResult.Error("Verified Nostr license has expired")
-            }
-            val label = rec.plan.ifBlank { "Pro" }
-            val markedOrders = persisted.orders.map {
-                if (it.status == OrderStatus.PENDING_TRANSFER || it.status == OrderStatus.CLAIM_SENT) {
-                    it.copy(status = OrderStatus.VERIFIED, updatedAtMs = now)
-                } else it
-            }
-            persisted = persisted.copy(
-                proExpiresAtMs = maxOf(persisted.proExpiresAtMs, expMs),
-                proPlanLabel = label,
-                appliedLicenseIds = newIds,
-                lastNostrVerifiedAtSec = verified.createdAtSec,
-                lastNostrSyncMs = now,
-                lastNostrStatus = "Verified $label via Nostr",
-                orders = markedOrders
-            )
-            saveLocked(appCtx)
-            publishLocked(now)
-            return PassActionResult.Success("Pro pass ($label) verified & decrypted from Nostr!")
-        }
+        return PassActionResult.Success("This version is completely free and unlimited.")
     }
 
     /**
-     * Encrypts and submits a signed `kind: 30078` device check-in / payment proof claim to Nostr.
-     * Payload is encrypted with ECDH(devicePriv, issuerPub) + AES-256-GCM (`MRE1:`).
+     * Disabled: MariaRay is completely free with no license limits.
+     * Nostr is strictly reserved for the Mesh & Communications tab.
      */
     suspend fun submitEncryptedNostrClaim(
         context: Context?,
@@ -747,76 +650,11 @@ object AccessPassManager {
         tomanAmount: Long = 0L
     ): PassActionResult {
         ensureLoaded(context)
-        val appCtx = context?.applicationContext ?: return PassActionResult.Error("Context unavailable")
-        val issuer = nostrIssuerPubkeyHex
-        if (!NostrLicenseLedger.isValidPubkeyHex(issuer)) {
-            return PassActionResult.Error("NOSTR_ISSUER_PUBKEY_HEX is not configured in wallets.txt yet")
-        }
-        val priv = deviceNostrPriv32
-        val pubHex = deviceNostrPubkeyHex
-        if (priv.size != 32 || pubHex.length != 64) {
-            return PassActionResult.Error("Device Nostr key unavailable")
-        }
-        val cleanTx = txHash.trim().take(128)
-        val matchedOrder = synchronized(lock) {
-            if (orderCode.isNotBlank()) persisted.orders.firstOrNull { it.orderCode == orderCode } else null
-        }
-        val claim = NostrClaimPayload(
-            dev = deviceCode,
-            devPub = pubHex,
-            inv = inviteCode,
-            friend = persisted.redeemedFriendCode,
-            plan = planLabel.trim().take(24),
-            network = networkLabel.trim().take(24),
-            txHash = cleanTx,
-            orderCode = orderCode.trim().take(24),
-            coinAmount = coinAmount.trim().take(32),
-            tomanAmount = tomanAmount,
-            lightningInvoice = matchedOrder?.lightningInvoice.orEmpty().take(1024),
-            zapEventId = matchedOrder?.zapRequestEventId.orEmpty().take(64),
-            lnurlVerifyUrl = matchedOrder?.lnurlVerifyUrl.orEmpty().take(512),
-            ts = System.currentTimeMillis() / 1000L
-        )
-        val res = NostrLicenseLedger.publishEncryptedClaim(
-            relays = nostrRelays,
-            issuerPubHex = issuer,
-            devicePriv32 = priv,
-            devicePubHex = pubHex,
-            claim = claim
-        ) ?: return PassActionResult.Error("Failed to encrypt or sign Nostr claim")
-
-        val now = System.currentTimeMillis()
-        synchronized(lock) {
-            val updatedOrders = if (orderCode.isNotBlank() && res.relaysAccepted > 0) {
-                persisted.orders.map {
-                    if (it.orderCode == orderCode) {
-                        it.copy(
-                            txHash = cleanTx.ifBlank { it.txHash },
-                            claimEventId = res.eventId,
-                            status = OrderStatus.CLAIM_SENT,
-                            updatedAtMs = now
-                        )
-                    } else it
-                }
-            } else persisted.orders
-            persisted = persisted.copy(
-                lastNostrSyncMs = now,
-                lastNostrStatus = "Claim sent (${res.relaysAccepted}/${res.relaysAttempted} relays)",
-                orders = updatedOrders
-            )
-            saveLocked(appCtx)
-            publishLocked(now)
-        }
-        return if (res.relaysAccepted > 0) {
-            PassActionResult.Success("Encrypted claim sent (${res.relaysAccepted}/${res.relaysAttempted} relays). Tap Sync Pass after confirmation.")
-        } else {
-            PassActionResult.Error("Could not reach Nostr relays — check connection")
-        }
+        return PassActionResult.Success("This version is completely free — no payment claim required.")
     }
 
     fun buildShareInviteText(): String =
-        "Try MariaRay for smooth access to AI & developer services.\n" +
-            "Use my invite code for +$bonusPerInvite bonus free days: $inviteCode"
+        "Try MariaRay — completely free & open internet access with fast proxy discovery and serverless Mesh chat."
 
     private fun parseWalletsAsset(context: Context) {
         val loadedWallets = mutableListOf<WalletOption>()
@@ -955,40 +793,30 @@ object AccessPassManager {
         }
     }
 
-    private fun publishLocked(now: Long) {
-        val freeExpiresAt = persisted.trialExpiresAtMs + persisted.referralBonusDays * DAY_MS
-        val effectiveExpiresAt = maxOf(freeExpiresAt, persisted.proExpiresAtMs)
-        val status = when {
-            persisted.proExpiresAtMs > now -> AccessPassStatus.PRO
-            freeExpiresAt > now && persisted.referralBonusDays > 0 && now >= persisted.trialExpiresAtMs -> AccessPassStatus.REFERRAL_BONUS
-            freeExpiresAt > now -> AccessPassStatus.TRIAL
-            else -> AccessPassStatus.EXPIRED
-        }
-        val remMs = (effectiveExpiresAt - now).coerceAtLeast(0L)
-        val daysRem = if (remMs == 0L) 0 else ceil(remMs.toDouble() / DAY_MS.toDouble()).toInt()
+    private fun publishLocked(@Suppress("UNUSED_PARAMETER") now: Long) {
         _snapshot.value = AccessPassSnapshot(
-            status = status,
+            status = AccessPassStatus.PRO,
             deviceCode = deviceCode,
             inviteCode = inviteCode,
-            daysRemaining = daysRem,
-            expiresAtMs = effectiveExpiresAt,
-            trialDays = trialDays,
-            referralBonusDaysPerInvite = bonusPerInvite,
-            referralDaysEarned = persisted.referralBonusDays,
-            maxReferralBonusDays = maxReferralDays,
-            hasRedeemedFriendCode = persisted.redeemedFriendCode.isNotBlank(),
-            proPlanLabel = persisted.proPlanLabel,
-            plans = plans,
+            daysRemaining = 0,
+            expiresAtMs = 0L,
+            trialDays = 0,
+            referralBonusDaysPerInvite = 0,
+            referralDaysEarned = 0,
+            maxReferralBonusDays = 0,
+            hasRedeemedFriendCode = false,
+            proPlanLabel = "Free Unlimited",
+            plans = emptyList(),
             wallets = wallets,
-            isLicenseVerifierConfigured = !isPlaceholderValue(licensePublicKeyB64),
-            deviceNostrPubkeyHex = deviceNostrPubkeyHex,
-            nostrIssuerPubkeyHex = nostrIssuerPubkeyHex,
-            nostrRelays = nostrRelays,
-            isNostrLedgerConfigured = NostrLicenseLedger.isValidPubkeyHex(nostrIssuerPubkeyHex),
-            lastNostrSyncMs = persisted.lastNostrSyncMs,
-            lastNostrStatus = persisted.lastNostrStatus,
+            isLicenseVerifierConfigured = false,
+            deviceNostrPubkeyHex = "",
+            nostrIssuerPubkeyHex = "",
+            nostrRelays = emptyList(),
+            isNostrLedgerConfigured = false,
+            lastNostrSyncMs = 0L,
+            lastNostrStatus = "",
             manualUsdtToman = persisted.manualUsdtToman,
-            orders = persisted.orders
+            orders = emptyList()
         )
     }
 }

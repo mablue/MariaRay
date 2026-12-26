@@ -7,21 +7,14 @@
 # 2. Keep this file synced with /wallets.txt in the repository root.
 # =====================================================================
 
-# --- Free Trial & Viral Referral Rewards ---
-TRIAL_DAYS=7
-REFERRAL_BONUS_DAYS=5
-MAX_REFERRAL_BONUS_DAYS=60
+# --- Completely Free & Unlimited (no trial limit) ---
+TRIAL_DAYS=0
+REFERRAL_BONUS_DAYS=0
+MAX_REFERRAL_BONUS_DAYS=0
 
-# --- Subscription Plans (USD equivalent, shown transparently to users) ---
-PLAN_MONTHLY=3
-PLAN_QUARTERLY=8
-PLAN_YEARLY=25
-
-# --- Nostr Encrypted License & User Ledger (Public Key ONLY!) ---
-# Generate your keypair with: node nostr-issuer/keygen.mjs
-# Paste ONLY the 64-hex PUBLIC key below. NEVER put your private nsec/key here!
-NOSTR_ISSUER_PUBKEY_HEX=CHANGE_ME_64_HEX_NOSTR_PUBKEY
-NOSTR_LICENSE_RELAYS=wss://nos.lol,wss://relay.primal.net,wss://relay.damus.io
+# --- Nostr is reserved strictly for Mesh & Communications tab ---
+NOSTR_ISSUER_PUBKEY_HEX=
+NOSTR_LICENSE_RELAYS=
 
 # --- Optional Ed25519 Public Key (Base64 X.509/SPKI) for Offline License Check ---
 LICENSE_PUBLIC_KEY_B64=CHANGE_ME_ED25519_PUBLIC_KEY

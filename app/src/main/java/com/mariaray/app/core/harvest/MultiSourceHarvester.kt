@@ -5,7 +5,6 @@ import com.mariaray.app.SubFetcher
 import com.mariaray.app.SubLinkFinder
 import com.mariaray.app.SubLinkResult
 import com.mariaray.app.core.diagnostics.CrashAndLogStore
-import com.mariaray.app.core.fuzzy.FuzzyCircleEngine
 import com.mariaray.app.data.local.SubscriptionSourceEntity
 import com.mariaray.app.data.model.ParsedProxy
 import kotlinx.coroutines.Dispatchers
@@ -243,12 +242,6 @@ object MultiSourceHarvester {
                             verifiedCount = feedAdded.get(),
                             avgLatencyMs = if (feedAdded.get() > 0) elapsed else -1
                         )
-                        FuzzyCircleEngine.recordSourceSignal(
-                            context = context,
-                            urlOrLabel = src.url,
-                            verifiedCount = feedAdded.get(),
-                            avgLatencyMs = if (feedAdded.get() > 0) elapsed else -1
-                        )
                     }
                 }.awaitAll()
             }
@@ -263,12 +256,10 @@ object MultiSourceHarvester {
                 )
             }
         } else {
-            // Instant bootstrap from verified GitHub raw feeds first (fast filtered tier -> bulk pools),
-            // then expand with Fuzzy Circle parallel search only if the pool is still small.
-            val fastBatch = FAST_BOOTSTRAP_SOURCES.take(8)
-            onProgress("Loading ${fastBatch.size} verified GitHub raw feeds...")
-            val bootSem = Semaphore(6)
-            fastBatch.map { src ->
+            // Simple direct parallel download from all verified GitHub raw lists (no fuzzy search overhead)
+            onProgress("Loading ${FAST_BOOTSTRAP_SOURCES.size} verified GitHub raw lists...")
+            val bootSem = Semaphore(8)
+            FAST_BOOTSTRAP_SOURCES.map { src ->
                 async(Dispatchers.IO) {
                     bootSem.withPermit {
                         val feedAdded = AtomicInteger(0)
@@ -293,23 +284,17 @@ object MultiSourceHarvester {
                             verifiedCount = feedAdded.get(),
                             avgLatencyMs = if (feedAdded.get() > 0) elapsed else -1
                         )
-                        FuzzyCircleEngine.recordSourceSignal(
-                            context = context,
-                            urlOrLabel = src.url,
-                            verifiedCount = feedAdded.get(),
-                            avgLatencyMs = if (feedAdded.get() > 0) elapsed else -1
-                        )
                     }
                 }
             }.awaitAll()
 
-            if (byFingerprint.size < 120) {
-                val bulkBatch = DEFAULT_CURATED_SOURCES.drop(FAST_BOOTSTRAP_SOURCES.size).take(4)
+            if (byFingerprint.size < 1_500) {
+                val bulkBatch = DEFAULT_CURATED_SOURCES.drop(FAST_BOOTSTRAP_SOURCES.size)
                 onProgress("Expanding with ${bulkBatch.size} high-volume GitHub raw pools...")
                 bulkBatch.map { src ->
                     async(Dispatchers.IO) {
                         bootSem.withPermit {
-                            withTimeoutOrNull(11_000) {
+                            withTimeoutOrNull(12_000) {
                                 fetchUrlExpandingGithub(
                                     url = src.url,
                                     label = src.title,
@@ -323,51 +308,6 @@ object MultiSourceHarvester {
                 }.awaitAll()
             }
 
-            if (byFingerprint.size < 80) {
-                val triedIds = mutableSetOf<String>()
-                for (wave in 0 until 2) {
-                    val fuzzyResults = withTimeoutOrNull(14_000) {
-                        SubLinkFinder.fuzzyParallelDiscover(
-                            context = context,
-                            httpClient = directClient,
-                            targetCount = 16,
-                            batchSize = 8,
-                            waveIndex = wave,
-                            excludeQueryIds = triedIds,
-                            onTriedQueries = { triedIds.addAll(it) },
-                            onStep = onProgress
-                        )
-                    }.orEmpty()
-
-                    if (fuzzyResults.isNotEmpty()) {
-                        onProgress("Validating ${fuzzyResults.size} fuzzy-discovered feeds...")
-                        val sem = Semaphore(6)
-                        fuzzyResults.shuffled().map { res ->
-                            async(Dispatchers.IO) {
-                                sem.withPermit {
-                                    val added = withTimeoutOrNull(9_000) {
-                                        var localAdded = 0
-                                        fetchUrlExpandingGithub(
-                                            url = res.url,
-                                            label = "Live:${res.source}",
-                                            sourceHint = "WEB",
-                                            httpClient = directClient
-                                        ) { raw, lbl, hint, explicit ->
-                                            val c = collectClassified(raw, lbl, hint, explicit)
-                                            localAdded += c
-                                            c
-                                        }
-                                        localAdded
-                                    } ?: 0
-                                    FuzzyCircleEngine.recordSourceSignal(context, res.url, verifiedCount = added)
-                                }
-                            }
-                        }.awaitAll()
-                    }
-                    if (byFingerprint.size >= 40) break
-                }
-            }
-
             if (customTgUrls.isNotEmpty()) {
                 harvestTelegramSafely(
                     tgUrls = customTgUrls.map { it to "Custom TG" },
@@ -379,28 +319,23 @@ object MultiSourceHarvester {
             }
         }
 
-        // 3. If enabled sources yielded a small pool (< 80), top up via fuzzy parallel discovery
+        // 3. If enabled sources yielded a small pool (< 80), top up directly from verified GitHub raw feeds
         if (enabledSources.isNotEmpty() && byFingerprint.size < 80) {
-            onProgress("Pool small (${byFingerprint.size}) — expanding on Fuzzy Circle...")
-            val extra = withTimeoutOrNull(12_000) {
-                SubLinkFinder.fuzzyParallelDiscover(
-                    context = context,
-                    httpClient = directClient,
-                    targetCount = 12,
-                    batchSize = 6,
-                    waveIndex = 0
-                )
-            }.orEmpty()
-            val sem = Semaphore(5)
-            extra.map { res ->
-                async(Dispatchers.IO) {
-                    sem.withPermit {
-                        withTimeoutOrNull(9_000) {
-                            fetchUrlExpandingGithub(res.url, "Live:${res.source}", "WEB", directClient, ::collectClassified)
+            val seen = enabledSources.map { it.url.trim().lowercase() }.toSet()
+            val extras = DEFAULT_CURATED_SOURCES.filterNot { it.url.trim().lowercase() in seen }.take(8)
+            if (extras.isNotEmpty()) {
+                onProgress("Pool small (${byFingerprint.size}) — loading ${extras.size} GitHub raw feeds...")
+                val sem = Semaphore(6)
+                extras.map { src ->
+                    async(Dispatchers.IO) {
+                        sem.withPermit {
+                            withTimeoutOrNull(9_000) {
+                                fetchUrlExpandingGithub(src.url, src.title, src.sourceType, directClient, ::collectClassified)
+                            }
                         }
                     }
-                }
-            }.awaitAll()
+                }.awaitAll()
+            }
         }
 
         val list = byFingerprint.values.toList()

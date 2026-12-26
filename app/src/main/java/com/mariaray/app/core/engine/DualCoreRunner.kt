@@ -254,6 +254,279 @@ class DualCoreRunner(private val context: Context) {
         return verifyHttpAndSpeedSingle(proxy, utlsFingerprint, measureSpeed, DesyncMode.OFF)
     }
 
+    /**
+     * High-throughput batch HTTP verification using ONE native core process per batch of proxies
+     * (`in_i` -> `out_i`). Dramatically accelerates huge 1,500+ node subscriptions by eliminating
+     * per-proxy OS process spawns and Go runtime cold starts.
+     *
+     * Automatically binary-splits a batch if a single malformed config causes the core to exit early,
+     * so one broken proxy never discards its valid neighbors.
+     */
+    suspend fun verifyBatchHttp(
+        proxies: List<ParsedProxy>,
+        utlsFingerprint: String,
+        desyncMode: DesyncMode = DesyncMode.OFF,
+        timeoutSec: Long = 3L,
+        stopAfterVerified: Int = Int.MAX_VALUE,
+        onVerified: suspend (ParsedProxy, ProbeOutcome) -> Unit = { _, _ -> }
+    ): List<Pair<ParsedProxy, ProbeOutcome>> = coroutineScope {
+        if (proxies.isEmpty()) return@coroutineScope emptyList()
+        val results = java.util.concurrent.ConcurrentLinkedQueue<Pair<ParsedProxy, ProbeOutcome>>()
+        val verifiedCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+        val directGroup = ArrayList<ParsedProxy>()
+        val singBoxGroup = ArrayList<ParsedProxy>()
+        val xrayGroup = ArrayList<ParsedProxy>()
+        val singleFallback = ArrayList<ParsedProxy>()
+
+        for (p in proxies) {
+            val core = selectCoreFor(p)
+            when {
+                core == null && canProbeWithoutNativeCore(p) -> directGroup.add(p)
+                core == CoreType.SING_BOX && p.protocol == com.mariaray.app.data.model.ProxyProtocol.WIREGUARD -> singleFallback.add(p)
+                core == CoreType.SING_BOX -> singBoxGroup.add(p)
+                core == CoreType.XRAY -> xrayGroup.add(p)
+            }
+        }
+
+        // 1. Direct SOCKS/HTTP nodes (zero core process needed)
+        if (directGroup.isNotEmpty() && verifiedCount.get() < stopAfterVerified) {
+            val sem = Semaphore(16)
+            directGroup.map { proxy ->
+                async(Dispatchers.IO) {
+                    sem.withPermit {
+                        if (verifiedCount.get() >= stopAfterVerified) return@withPermit
+                        val client = buildDirectProxyClient(proxy, timeoutSec) ?: return@withPermit
+                        val trace = verifyFastHttpWithClient(client)
+                        if (trace.pingMs > 0) {
+                            val outcome = ProbeOutcome(
+                                passed = true,
+                                pingMs = trace.pingMs,
+                                coreUsed = CoreType.SING_BOX,
+                                exitCountry = trace.exitCountry,
+                                exitIp = trace.exitIp
+                            )
+                            results.add(proxy to outcome)
+                            verifiedCount.incrementAndGet()
+                            onVerified(proxy, outcome)
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+
+        // 2. Native batch verification (1 OS process for up to 28 proxies!)
+        val batchJobs = buildList {
+            if (singBoxGroup.isNotEmpty()) add(CoreType.SING_BOX to singBoxGroup)
+            if (xrayGroup.isNotEmpty()) add(CoreType.XRAY to xrayGroup)
+        }
+        for ((core, group) in batchJobs) {
+            if (verifiedCount.get() >= stopAfterVerified) break
+            verifyCoreBatchRecursive(
+                core = core,
+                proxies = group,
+                utlsFingerprint = utlsFingerprint,
+                desyncMode = desyncMode,
+                timeoutSec = timeoutSec,
+                stopAfterVerified = stopAfterVerified,
+                verifiedCount = verifiedCount,
+                outResults = results,
+                onVerified = onVerified
+            )
+        }
+
+        // 3. WireGuard single-core fallback (if any)
+        if (singleFallback.isNotEmpty() && verifiedCount.get() < stopAfterVerified) {
+            val sem = Semaphore(4)
+            singleFallback.map { proxy ->
+                async(Dispatchers.IO) {
+                    sem.withPermit {
+                        if (verifiedCount.get() >= stopAfterVerified) return@withPermit
+                        val outcome = runCatching {
+                            verifyHttpAndSpeed(proxy, utlsFingerprint, measureSpeed = false, desyncMode = DesyncMode.OFF)
+                        }.getOrNull()
+                        if (outcome != null && outcome.passed) {
+                            results.add(proxy to outcome)
+                            verifiedCount.incrementAndGet()
+                            onVerified(proxy, outcome)
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+
+        results.toList()
+    }
+
+    private suspend fun verifyCoreBatchRecursive(
+        core: CoreType,
+        proxies: List<ParsedProxy>,
+        utlsFingerprint: String,
+        desyncMode: DesyncMode,
+        timeoutSec: Long,
+        stopAfterVerified: Int,
+        verifiedCount: java.util.concurrent.atomic.AtomicInteger,
+        outResults: java.util.concurrent.ConcurrentLinkedQueue<Pair<ParsedProxy, ProbeOutcome>>,
+        onVerified: suspend (ParsedProxy, ProbeOutcome) -> Unit
+    ) {
+        if (proxies.isEmpty() || verifiedCount.get() >= stopAfterVerified) return
+        val ports = allocateFreePorts(proxies.size)
+        if (ports.size < proxies.size) {
+            // Port exhaustion guard — split smaller
+            if (proxies.size > 1) {
+                val mid = proxies.size / 2
+                verifyCoreBatchRecursive(core, proxies.subList(0, mid), utlsFingerprint, desyncMode, timeoutSec, stopAfterVerified, verifiedCount, outResults, onVerified)
+                verifyCoreBatchRecursive(core, proxies.subList(mid, proxies.size), utlsFingerprint, desyncMode, timeoutSec, stopAfterVerified, verifiedCount, outResults, onVerified)
+            }
+            return
+        }
+
+        val relays = ArrayList<AntiDpiDesyncRelay>()
+        val entries = proxies.mapIndexed { idx, proxy ->
+            val useDesync = desyncMode != DesyncMode.OFF && UnifiedConfigParser.isTcpDesyncEligible(proxy)
+            if (useDesync) {
+                val relay = runCatching {
+                    AntiDpiDesyncRelay(
+                        remoteHost = proxy.host,
+                        remotePort = proxy.port,
+                        mode = desyncMode,
+                        splitOffsetBytes = 3,
+                        jitterMs = 3
+                    ).also { it.start() }
+                }.getOrNull()
+                if (relay != null) {
+                    relays.add(relay)
+                    UnifiedConfigParser.BatchOutboundEntry(proxy, ports[idx], "127.0.0.1", relay.localPort)
+                } else {
+                    UnifiedConfigParser.BatchOutboundEntry(proxy, ports[idx])
+                }
+            } else {
+                UnifiedConfigParser.BatchOutboundEntry(proxy, ports[idx])
+            }
+        }
+
+        val built = when (core) {
+            CoreType.SING_BOX -> UnifiedConfigParser.toSingBoxBatchConfig(entries, utlsFingerprint)
+            CoreType.XRAY -> UnifiedConfigParser.toXrayBatchConfig(entries, utlsFingerprint)
+        }
+        if (built == null) {
+            relays.forEach { runCatching { it.close() } }
+            return
+        }
+
+        val (configJson, accepted) = built
+        val cfgFile = File(workDir, "batch_${core.name.lowercase()}_${ports.first()}_${accepted.size}.json")
+        var proc: Process? = null
+        try {
+            cfgFile.writeText(configJson)
+            proc = launchCore(core, cfgFile)
+            if (proc == null) {
+                return
+            }
+            val firstReady = waitLocalPort(accepted.first().localPort, 2200, proc)
+            if (firstReady && accepted.size > 1) {
+                waitLocalPort(accepted.last().localPort, 500, proc)
+            }
+            if (!firstReady) {
+                // Core rejected config or exited early — binary-split to isolate the single bad outbound!
+                runCatching { proc.destroyForcibly() }
+                activeProcs.remove(proc)
+                proc = null
+                relays.forEach { runCatching { it.close() } }
+                relays.clear()
+                cfgFile.delete()
+                if (proxies.size > 1) {
+                    val mid = proxies.size / 2
+                    verifyCoreBatchRecursive(core, proxies.subList(0, mid), utlsFingerprint, desyncMode, timeoutSec, stopAfterVerified, verifiedCount, outResults, onVerified)
+                    verifyCoreBatchRecursive(core, proxies.subList(mid, proxies.size), utlsFingerprint, desyncMode, timeoutSec, stopAfterVerified, verifiedCount, outResults, onVerified)
+                }
+                return
+            }
+
+            // Probe ALL accepted local SOCKS ports in parallel inside this single core process!
+            coroutineScope {
+                accepted.map { entry ->
+                    async(Dispatchers.IO) {
+                        if (verifiedCount.get() >= stopAfterVerified) return@async
+                        val client = socksClient(entry.localPort, timeoutSec)
+                        val trace = verifyFastHttpWithClient(client)
+                        if (trace.pingMs > 0) {
+                            val outcome = ProbeOutcome(
+                                passed = true,
+                                pingMs = trace.pingMs,
+                                coreUsed = core,
+                                exitCountry = trace.exitCountry,
+                                exitIp = trace.exitIp
+                            )
+                            outResults.add(entry.proxy to outcome)
+                            verifiedCount.incrementAndGet()
+                            onVerified(entry.proxy, outcome)
+                        }
+                    }
+                }.awaitAll()
+            }
+        } finally {
+            proc?.let {
+                runCatching { it.destroyForcibly() }
+                activeProcs.remove(it)
+            }
+            relays.forEach { runCatching { it.close() } }
+            cfgFile.delete()
+        }
+    }
+
+    /**
+     * Fast-fail HTTP verification for high-throughput batch scanning:
+     * tries lightweight HTTPS Cloudflare trace first; falls back once to 204 endpoint only if
+     * the first error was fast (not a full timeout), slashing dead-node time from ~16s -> ~3.2s.
+     */
+    private fun verifyFastHttpWithClient(client: OkHttpClient): TraceOutcome {
+        val t0 = System.currentTimeMillis()
+        try {
+            val req = Request.Builder().url("https://cp.cloudflare.com/cdn-cgi/trace").build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.code == 200) {
+                    val body = SubscriptionContentParser.readResponseBounded(resp, 4 * 1024)
+                    if (body.contains("ip=") && body.contains("loc=")) {
+                        val loc = body.lineSequence()
+                            .firstOrNull { it.startsWith("loc=") }
+                            ?.substringAfter("loc=")
+                            ?.trim()
+                            ?.uppercase()
+                            .orEmpty()
+                        val ip = body.lineSequence()
+                            .firstOrNull { it.startsWith("ip=") }
+                            ?.substringAfter("ip=")
+                            ?.trim()
+                            .orEmpty()
+                        return TraceOutcome(
+                            pingMs = (System.currentTimeMillis() - t0).toInt().coerceAtLeast(1),
+                            exitCountry = loc,
+                            exitIp = ip
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        // If HTTPS trace already burned ~2.4s+, assume proxy is dead/stalled and bail immediately
+        if (System.currentTimeMillis() - t0 >= 2_400L) {
+            return TraceOutcome(-1)
+        }
+
+        val t1 = System.currentTimeMillis()
+        try {
+            val req = Request.Builder().url("http://cp.cloudflare.com/generate_204").build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.code == 204 && (resp.body?.contentLength() ?: 0L) <= 0L) {
+                    return TraceOutcome((System.currentTimeMillis() - t1).toInt().coerceAtLeast(1))
+                }
+            }
+        } catch (_: Exception) {}
+
+        return TraceOutcome(-1)
+    }
+
     private fun verifyHttpAndSpeedSingle(
         proxy: ParsedProxy,
         utlsFingerprint: String,
@@ -640,6 +913,20 @@ class DualCoreRunner(private val context: Context) {
             ServerSocket(0).use { it.localPort }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun allocateFreePorts(count: Int): List<Int> {
+        val sockets = ArrayList<ServerSocket>(count)
+        return try {
+            repeat(count) {
+                sockets.add(ServerSocket(0))
+            }
+            sockets.map { it.localPort }
+        } catch (_: Exception) {
+            emptyList()
+        } finally {
+            sockets.forEach { runCatching { it.close() } }
         }
     }
 

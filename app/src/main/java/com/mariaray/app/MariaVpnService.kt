@@ -17,7 +17,6 @@ import androidx.core.app.NotificationCompat
 import com.mariaray.app.core.diagnostics.CrashAndLogStore
 import com.mariaray.app.core.engine.FastFilterEngine
 import com.mariaray.app.core.engine.HevTunnelBridge
-import com.mariaray.app.core.fuzzy.FuzzyCircleEngine
 import com.mariaray.app.core.parser.UnifiedConfigParser
 import com.mariaray.app.core.stealth.AntiDpiDesyncRelay
 import com.mariaray.app.core.stealth.AutoEvolveManager
@@ -717,17 +716,6 @@ class MariaVpnService : VpnService() {
                     uploadBps = ulBps,
                     speedHistoryKbps = history.toList()
                 )
-                // Strictly passive update using live tunnel bytes (zero extra network requests, stops immediately when disconnected)
-                if (currentNodeSource.isNotBlank() || currentNodeProtocol.isNotBlank()) {
-                    FuzzyCircleEngine.recordConnectedHealth(
-                        context = this@MariaVpnService,
-                        sourceLabel = currentNodeSource,
-                        protocol = currentNodeProtocol,
-                        fingerprint = currentNodeId.orEmpty(),
-                        remark = currentNodeRemark,
-                        totalBytesPerSec = dlBps + ulBps
-                    )
-                }
             }
         }
     }
