@@ -412,21 +412,19 @@ object MultiSourceHarvester {
         context: Context? = null,
         targetCount: Int = 14,
         waveIndex: Int = 0,
-        excludeQueryIds: Set<String> = emptySet(),
+        @Suppress("UNUSED_PARAMETER") excludeQueryIds: Set<String> = emptySet(),
         githubToken: String = "",
-        onTriedQueries: (List<String>) -> Unit = {},
+        @Suppress("UNUSED_PARAMETER") onTriedQueries: (List<String>) -> Unit = {},
         onStep: suspend (String) -> Unit = {}
     ): List<SubLinkResult> =
         withTimeoutOrNull(13_000L) {
-            SubLinkFinder.fuzzyParallelDiscover(
+            SubLinkFinder.directParallelDiscover(
                 context = context,
                 httpClient = directClient,
                 githubToken = githubToken,
                 targetCount = targetCount,
-                batchSize = 8,
+                batchSize = 6,
                 waveIndex = waveIndex,
-                excludeQueryIds = excludeQueryIds,
-                onTriedQueries = onTriedQueries,
                 onStep = onStep
             )
         }.orEmpty()

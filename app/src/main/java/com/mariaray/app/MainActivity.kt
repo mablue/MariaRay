@@ -80,7 +80,6 @@ import com.mariaray.app.ui.screens.HomeScreen
 import com.mariaray.app.ui.screens.MeshScreen
 import com.mariaray.app.ui.screens.ProxiesScreen
 import com.mariaray.app.ui.screens.SettingsDiagnosticsScreen
-import com.mariaray.app.ui.components.FuzzyAuraBackground
 import com.mariaray.app.ui.theme.MariaColors
 import com.mariaray.app.ui.theme.MariaRayTheme
 import kotlinx.serialization.Serializable
@@ -174,7 +173,6 @@ fun MariaRayApp(
     val isReranking by vm.isReranking.collectAsStateWithLifecycle()
     val meshSelfTestReport by vm.meshSelfTestReport.collectAsStateWithLifecycle()
     val isRunningMeshTest by vm.isRunningMeshTest.collectAsStateWithLifecycle()
-    val fuzzyCircle by vm.fuzzyCircle.collectAsStateWithLifecycle()
     val accessPass by vm.accessPass.collectAsStateWithLifecycle()
     val accessPassRates by vm.accessPassRates.collectAsStateWithLifecycle()
 
@@ -273,11 +271,10 @@ fun MariaRayApp(
         val isError = progress.stage == com.mariaray.app.data.model.ConnectionStage.ERROR
         val isWorking = progress.stage != com.mariaray.app.data.model.ConnectionStage.IDLE && !isConnected && !isError
 
-        FuzzyAuraBackground(
-            isConnected = isConnected,
-            isWorking = isWorking,
-            isError = isError,
-            focusAngleDeg = fuzzyCircle.focusAngleDeg
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MariaColors.ObsidianBg)
         ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavRail = maxWidth >= 600.dp
@@ -389,7 +386,6 @@ fun MariaRayApp(
                             totalProxyCount = proxies.size,
                             sourceCount = sources.count { it.enabled },
                             coreCaps = coreCaps,
-                            fuzzyCircle = fuzzyCircle,
                             accessPass = accessPass,
                             currentLanguage = settings.appLanguage,
                             onSetLanguage = vm::setAppLanguage,
@@ -503,18 +499,6 @@ fun MariaRayApp(
                             deviceCode = deviceCode,
                             ghStatus = ghStatus,
                             verifiedCount = proxies.count { it.isVerified },
-                            fuzzyCircle = fuzzyCircle,
-                            isConnectedOrActive = progress.stage != com.mariaray.app.data.model.ConnectionStage.IDLE && progress.stage != com.mariaray.app.data.model.ConnectionStage.ERROR,
-                            onResetFuzzyCircle = vm::resetFuzzyCircle,
-                            onEvolveFuzzyQueries = vm::evolveFuzzyQueries,
-                            onAddFuzzyKeyword = vm::addFuzzyKeyword,
-                            onToggleFuzzyKeyword = vm::toggleFuzzyKeyword,
-                            onRemoveFuzzyKeyword = vm::removeFuzzyKeyword,
-                            onClearFuzzyKeywords = vm::clearFuzzyKeywords,
-                            onAddFuzzyExcludedKeyword = vm::addFuzzyExcludedKeyword,
-                            onToggleFuzzyExcludedKeyword = vm::toggleFuzzyExcludedKeyword,
-                            onRemoveFuzzyExcludedKeyword = vm::removeFuzzyExcludedKeyword,
-                            onClearFuzzyExcludedKeywords = vm::clearFuzzyExcludedKeywords,
                             onImportInput = vm::importRawInput,
                             onRunSearch = vm::runAdvancedSearch,
                             onAddSource = vm::addSource,

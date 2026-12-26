@@ -63,8 +63,6 @@ import com.mariaray.app.SubLinkResult
 import com.mariaray.app.core.github.DeviceCodeInfo
 import com.mariaray.app.data.local.SubscriptionSourceEntity
 import com.mariaray.app.data.local.UserSettings
-import com.mariaray.app.core.fuzzy.FuzzyCircleSnapshot
-import com.mariaray.app.ui.components.FuzzyCircleCard
 import com.mariaray.app.ui.components.QrCodeDialog
 import com.mariaray.app.ui.components.QrScannerDialog
 import com.mariaray.app.ui.i18n.S
@@ -83,18 +81,6 @@ fun DiscoverSubScreen(
     deviceCode: DeviceCodeInfo?,
     ghStatus: String,
     verifiedCount: Int,
-    fuzzyCircle: FuzzyCircleSnapshot = FuzzyCircleSnapshot(),
-    isConnectedOrActive: Boolean = false,
-    onResetFuzzyCircle: () -> Unit = {},
-    onEvolveFuzzyQueries: () -> Unit = {},
-    onAddFuzzyKeyword: (String) -> Unit = {},
-    onToggleFuzzyKeyword: (String) -> Unit = {},
-    onRemoveFuzzyKeyword: (String) -> Unit = {},
-    onClearFuzzyKeywords: () -> Unit = {},
-    onAddFuzzyExcludedKeyword: (String) -> Unit = {},
-    onToggleFuzzyExcludedKeyword: (String) -> Unit = {},
-    onRemoveFuzzyExcludedKeyword: (String) -> Unit = {},
-    onClearFuzzyExcludedKeywords: () -> Unit = {},
     onImportInput: (String) -> Unit,
     onRunSearch: (String) -> Unit,
     onAddSource: (String, String, String) -> Unit,
@@ -142,21 +128,6 @@ fun DiscoverSubScreen(
                 text = str.discoverTitle,
                 style = MaterialTheme.typography.headlineSmall,
                 color = MariaColors.InkPrimary
-            )
-
-            FuzzyCircleCard(
-                snapshot = fuzzyCircle,
-                isConnectedOrActive = isConnectedOrActive,
-                onReset = onResetFuzzyCircle,
-                onEvolveQueries = onEvolveFuzzyQueries,
-                onAddKeyword = onAddFuzzyKeyword,
-                onToggleKeyword = onToggleFuzzyKeyword,
-                onRemoveKeyword = onRemoveFuzzyKeyword,
-                onClearKeywords = onClearFuzzyKeywords,
-                onAddExcludedKeyword = onAddFuzzyExcludedKeyword,
-                onToggleExcludedKeyword = onToggleFuzzyExcludedKeyword,
-                onRemoveExcludedKeyword = onRemoveFuzzyExcludedKeyword,
-                onClearExcludedKeywords = onClearFuzzyExcludedKeywords
             )
 
             // 1. Multi-Source Advanced Search

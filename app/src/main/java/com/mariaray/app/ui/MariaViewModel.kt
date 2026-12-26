@@ -28,8 +28,6 @@ import com.mariaray.app.core.access.PassActionResult
 import com.mariaray.app.core.access.PlanQuote
 import com.mariaray.app.core.access.PurchaseOrder
 import com.mariaray.app.core.access.WalletOption
-import com.mariaray.app.core.fuzzy.FuzzyCircleEngine
-import com.mariaray.app.core.fuzzy.FuzzyCircleSnapshot
 import com.mariaray.app.core.harvest.MultiSourceHarvester
 import com.mariaray.app.core.harvest.SubscriptionContentParser
 import com.mariaray.app.core.parser.UnifiedConfigParser
@@ -192,7 +190,6 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     val bridges: StateFlow<List<BridgeProfileEntity>> = db.polymorphDao().observeBridges()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val fuzzyCircle: StateFlow<FuzzyCircleSnapshot> = FuzzyCircleEngine.snapshot
     val accessPass: StateFlow<AccessPassSnapshot> = AccessPassManager.snapshot
     val accessPassRates: StateFlow<LiveRateSnapshot> = AccessPassManager.rates
 
@@ -211,8 +208,6 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val staleEpodonios = "https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/All_Configs_Sub.txt"
             db.sourceDao().delete(staleEpodonios)
-            // Load local Fuzzy Circle memory only (no idle network traffic); verified GitHub raw bootstrap feeds engage automatically on first Connect
-            FuzzyCircleEngine.ensureLoaded(app)
             AccessPassManager.ensureLoaded(app)
             val currentPrefs = prefs.settings.first()
             if (!currentPrefs.sourcesSeeded) {
@@ -1332,54 +1327,6 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                 copyToClipboard(trimmed, "Copied scanned QR content")
             }
         }
-    }
-
-    fun resetFuzzyCircle() {
-        FuzzyCircleEngine.reset(getApplication())
-        toast("Fuzzy Circle memory cleared")
-    }
-
-    fun evolveFuzzyQueries() {
-        val added = FuzzyCircleEngine.evolveQueriesNow(getApplication(), maxNew = 5)
-        if (added > 0) {
-            toast("Synthesized $added new fuzzy queries (✦)")
-        } else {
-            toast("Fuzzy query pool already saturated with fresh ideas")
-        }
-    }
-
-    fun addFuzzyKeyword(raw: String) {
-        val added = FuzzyCircleEngine.addPreferredKeyword(getApplication(), raw)
-        if (added) toast("Target name keyword added to Ring K")
-    }
-
-    fun toggleFuzzyKeyword(raw: String) {
-        FuzzyCircleEngine.togglePreferredKeyword(getApplication(), raw)
-    }
-
-    fun removeFuzzyKeyword(raw: String) {
-        FuzzyCircleEngine.removePreferredKeyword(getApplication(), raw)
-    }
-
-    fun clearFuzzyKeywords() {
-        FuzzyCircleEngine.clearPreferredKeywords(getApplication())
-    }
-
-    fun addFuzzyExcludedKeyword(raw: String) {
-        val added = FuzzyCircleEngine.addExcludedKeyword(getApplication(), raw)
-        if (added) toast("Excluded keyword added to Ring -K")
-    }
-
-    fun toggleFuzzyExcludedKeyword(raw: String) {
-        FuzzyCircleEngine.toggleExcludedKeyword(getApplication(), raw)
-    }
-
-    fun removeFuzzyExcludedKeyword(raw: String) {
-        FuzzyCircleEngine.removeExcludedKeyword(getApplication(), raw)
-    }
-
-    fun clearFuzzyExcludedKeywords() {
-        FuzzyCircleEngine.clearExcludedKeywords(getApplication())
     }
 
     fun redeemInviteCode(raw: String): PassActionResult =

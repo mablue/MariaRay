@@ -15,8 +15,6 @@ import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 import android.content.Context
-import com.mariaray.app.core.fuzzy.DiscoveryQuery
-import com.mariaray.app.core.fuzzy.FuzzyCircleEngine
 
 data class SubLinkResult(
     val url: String,
@@ -348,61 +346,48 @@ object SubLinkFinder {
         verified
     }
 
+    private val DIRECT_DISCOVERY_QUERIES: List<Pair<String, String>> = listOf(
+        "gh_repo" to "v2ray configs subscription",
+        "gh_repo" to "vless reality subscription",
+        "gh_repo" to "sing-box free config",
+        "gh_repo" to "hysteria2 config list",
+        "gh_repo" to "trojan vmess sub",
+        "gh_repo" to "clash meta proxies",
+        "gh_repo" to "shadowsocks free nodes",
+        "gh_repo" to "v2ray aggregator",
+        "grep" to "vless://",
+        "grep" to "hysteria2://",
+        "ddg" to "site:raw.githubusercontent.com vless vmess trojan sub",
+        "ddg" to "site:github.com free v2ray subscription txt"
+    )
+
     /**
-     * Fuzzy-guided randomized parallel discovery across the 250+ query catalog.
-     * Starts near promising hot angles on the Fuzzy Circle and expands outward across
-     * waves so users naturally disperse instead of hammering identical feeds.
+     * Direct parallel backup discovery across high-yield GitHub and web subscription queries.
+     * Zero fuzzy state, zero exclusions, zero disk overhead.
      */
-    suspend fun fuzzyParallelDiscover(
-        context: Context? = null,
+    suspend fun directParallelDiscover(
+        @Suppress("UNUSED_PARAMETER") context: Context? = null,
         httpClient: OkHttpClient? = null,
         githubToken: String = "",
         targetCount: Int = 14,
-        batchSize: Int = 8,
+        batchSize: Int = 6,
         waveIndex: Int = 0,
-        excludeQueryIds: Set<String> = emptySet(),
-        onTriedQueries: (List<String>) -> Unit = {},
         onStep: suspend (String) -> Unit = {}
     ): List<SubLinkResult> = coroutineScope {
         val t0 = System.currentTimeMillis()
         val c = httpClient ?: defaultClient
-        val pickedQueries = FuzzyCircleEngine.pickNextExplorationBatch(
-            context = context,
-            batchSize = batchSize,
-            waveIndex = waveIndex,
-            excludeQueryIds = excludeQueryIds,
-            includeGithubCode = githubToken.isNotBlank()
-        )
-        if (pickedQueries.isEmpty()) return@coroutineScope emptyList()
-        onTriedQueries(pickedQueries.map { it.id })
+        val picked = DIRECT_DISCOVERY_QUERIES.shuffled().take(batchSize.coerceIn(2, 10))
+        onStep("Searching ${picked.size} backup subscription sources...")
 
-        val sectorNames = pickedQueries.map { it.sector.shortLabel }.distinct().joinToString("•")
-        onStep("Wave ${waveIndex + 1}: probing ${pickedQueries.size} random queries ($sectorNames)...")
-
-        val queryHits = pickedQueries.map { dq ->
+        val flatPool = picked.map { (method, query) ->
             async(Dispatchers.IO) {
-                val qt0 = System.currentTimeMillis()
-                val rawResults = kotlinx.coroutines.withTimeoutOrNull(7_500L) {
-                    executeDiscoveryQuery(dq, c, githubToken)
+                kotlinx.coroutines.withTimeoutOrNull(7_500L) {
+                    executeDirectQuery(method, query, c, githubToken)
                 }.orEmpty().map { res ->
-                    res.copy(
-                        url = SubFetcher.normalizeToFetchableUrl(res.url),
-                        queryId = dq.id
-                    )
+                    res.copy(url = SubFetcher.normalizeToFetchableUrl(res.url))
                 }
-                val qElapsed = System.currentTimeMillis() - qt0
-                Triple(dq, rawResults, qElapsed)
             }
-        }.awaitAll()
-
-        val perQueryRawCount = mutableMapOf<String, Int>()
-        val perQueryElapsed = mutableMapOf<String, Long>()
-        val flatPool = mutableListOf<SubLinkResult>()
-        for ((dq, list, elapsed) in queryHits) {
-            perQueryRawCount[dq.id] = list.size
-            perQueryElapsed[dq.id] = elapsed
-            flatPool.addAll(list)
-        }
+        }.awaitAll().flatten()
 
         val dedupedPool = filterNoiseResults(flatPool)
             .distinctBy { SubFetcher.canonicalDedupeKey(it.url) }
@@ -414,65 +399,31 @@ object SubLinkFinder {
             .distinctBy { SubFetcher.canonicalDedupeKey(it.url) }
             .take(targetCount)
 
-        // Feed exact per-query outcomes back into the Fuzzy Circle brain immediately
-        val verifiedByQuery = verified.groupingBy { it.queryId }.eachCount()
-        for (dq in pickedQueries) {
-            FuzzyCircleEngine.recordQueryOutcome(
-                context = context,
-                query = dq,
-                candidateHits = perQueryRawCount[dq.id] ?: 0,
-                verifiedFeeds = verifiedByQuery[dq.id] ?: 0,
-                latencyMs = perQueryElapsed[dq.id] ?: 0L
-            )
-        }
-        // Self-expand Ring Q by mining real verified hosts, GitHub owners, TG channels, and content tokens
-        if (verified.isNotEmpty()) {
-            FuzzyCircleEngine.harvestSignalsFromResults(
-                context = context,
-                verifiedHits = verified.map { it.url to "${it.title} ${it.description}" },
-                maxNew = 4
-            )
-        }
-
         CrashAndLogStore.recordSearch(
-            "FUZZY_W${waveIndex + 1}",
-            sectorNames,
+            "DIRECT_W${waveIndex + 1}",
+            "${picked.size} queries",
             if (verified.isNotEmpty()) "OK" else "EMPTY",
             verified.size,
             System.currentTimeMillis() - t0,
-            "queries=${pickedQueries.size}, pool=${dedupedPool.size}, tried=${candidates.size}, verified=${verified.size}"
+            "pool=${dedupedPool.size}, tried=${candidates.size}, verified=${verified.size}"
         )
         verified
     }
 
-    private fun executeDiscoveryQuery(
-        dq: DiscoveryQuery,
+    private fun executeDirectQuery(
+        method: String,
+        query: String,
         c: OkHttpClient,
         githubToken: String
-    ): List<SubLinkResult> = when (dq.method) {
+    ): List<SubLinkResult> = when (method) {
         "gh_repo" -> {
             val sort = if (Random.nextBoolean()) "updated" else "stars"
             val page = if (sort == "updated") Random.nextInt(1, 3) else 1
-            searchGithub(dq.query, c, sort = sort, page = page, perPage = 10)
+            searchGithub(query, c, sort = sort, page = page, perPage = 10)
         }
-        "grep" -> searchGrepAppRegex(dq.query, c)
-        "gh_code" -> if (githubToken.isNotBlank()) searchGithubCode(dq.query, githubToken, c) else emptyList()
-        "tg_web" -> {
-            val handle = dq.query.trim().removePrefix("@")
-            if (handle.matches(Regex("^[a-zA-Z0-9_]{4,32}$"))) {
-                listOf(
-                    SubLinkResult(
-                        url = "https://t.me/s/$handle",
-                        title = "Telegram @$handle",
-                        source = "tg",
-                        description = "Public Telegram web preview"
-                    )
-                )
-            } else {
-                emptyList()
-            }
-        }
-        else -> searchDDG(dq.query, c)
+        "grep" -> searchGrepAppRegex(query, c)
+        "gh_code" -> if (githubToken.isNotBlank()) searchGithubCode(query, githubToken, c) else emptyList()
+        else -> searchDDG(query, c)
     }
 
     private suspend fun verifyCandidatesByContent(

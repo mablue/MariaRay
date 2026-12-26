@@ -59,10 +59,8 @@ import com.mariaray.app.data.model.ConnectionStage
 import com.mariaray.app.data.model.PipelineProgress
 import com.mariaray.app.data.model.RoutingMode
 import com.mariaray.app.core.access.AccessPassSnapshot
-import com.mariaray.app.core.fuzzy.FuzzyCircleSnapshot
 import com.mariaray.app.ui.components.AccessPassMiniCard
 import com.mariaray.app.ui.components.CircularConnectRing
-import com.mariaray.app.ui.components.FuzzyCircleMiniBadge
 import com.mariaray.app.ui.components.ServiceReachabilityBadges
 import com.mariaray.app.ui.components.TrafficSparkline
 import com.mariaray.app.ui.i18n.AppLanguage
@@ -79,7 +77,6 @@ fun HomeScreen(
     totalProxyCount: Int = verifiedCount,
     sourceCount: Int,
     coreCaps: CoreCapabilities,
-    fuzzyCircle: FuzzyCircleSnapshot = FuzzyCircleSnapshot(),
     accessPass: AccessPassSnapshot = AccessPassSnapshot(),
     currentLanguage: AppLanguage = AppLanguage.SYSTEM,
     onSetLanguage: (AppLanguage) -> Unit = {},
@@ -603,12 +600,6 @@ fun HomeScreen(
                 }
             }
             Spacer(Modifier.height(12.dp))
-            FuzzyCircleMiniBadge(
-                snapshot = fuzzyCircle,
-                isConnectedOrActive = progress.stage == ConnectionStage.CONNECTED || isWorking,
-                onClick = onOpenDiscover
-            )
-            Spacer(Modifier.height(10.dp))
             AccessPassMiniCard(
                 snapshot = accessPass,
                 onOpenPass = onOpenAccessPass,
