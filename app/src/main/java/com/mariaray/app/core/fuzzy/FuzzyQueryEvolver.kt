@@ -108,7 +108,7 @@ object FuzzyQueryEvolver {
 
     /** Deterministic evolved ID from canonical key. */
     fun makeId(method: String, query: String): String {
-        val h = abs(canonicalKey(method, query).hashCode()).toString(36)
+        val h = (canonicalKey(method, query).hashCode() and 0x7fffffff).toString(36)
         return "evo_$h"
     }
 
@@ -532,7 +532,7 @@ object FuzzyQueryEvolver {
             l.contains("tuic") -> "tuic"
             l.contains("trojan") -> "trojan"
             l.contains("vmess") -> "vmess"
-            l.contains("ss") -> "shadowsocks 2022"
+            l.contains("shadowsocks") || Regex("""\bss(?:\b|-|2022)""").containsMatchIn(l) -> "shadowsocks 2022"
             l.contains("sing") -> "sing-box vless"
             l.contains("sni") -> "xray fragment"
             else -> "vless reality"
@@ -551,7 +551,7 @@ object FuzzyQueryEvolver {
     }
 
     private fun offsetAngle(sector: DiscoverySector, seed: String): Float {
-        val frac = (abs(seed.hashCode()) % 1000) / 1000f
+        val frac = ((seed.hashCode() and 0x7fffffff) % 1000) / 1000f
         return (sector.startAngleDeg + frac * sector.spanDeg) % 360f
     }
 }

@@ -394,7 +394,7 @@ object DiscoveryQueryCatalog {
             d.contains("github.com") -> DiscoverySector.GITHUB_REPOS
             else -> DiscoverySector.PROTOCOL_DPI
         }
-        val hashOffset = (abs(d.hashCode()) % 1000) / 1000f * sector.spanDeg
+        val hashOffset = ((d.hashCode() and 0x7fffffff) % 1000) / 1000f * sector.spanDeg
         return (sector.startAngleDeg + hashOffset) % 360f
     }
 
@@ -408,7 +408,7 @@ object DiscoveryQueryCatalog {
             p.contains("trojan") -> 0.65f
             p.contains("vmess") -> 0.78f
             p.contains("ss") -> 0.88f
-            else -> (abs(p.hashCode()) % 100) / 100f
+            else -> ((p.hashCode() and 0x7fffffff) % 100) / 100f
         }
         return DiscoverySector.PROTOCOL_DPI.startAngleDeg + offset * DiscoverySector.PROTOCOL_DPI.spanDeg
     }

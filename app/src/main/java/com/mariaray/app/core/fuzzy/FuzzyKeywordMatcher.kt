@@ -85,7 +85,10 @@ object FuzzyKeywordMatcher {
         }
         // Prefix/substring match for longer compound remarks like "germany01", "us-west", "gemini-us"
         for (i in BUCKET_SYNONYMS.indices) {
-            if (BUCKET_SYNONYMS[i].any { syn -> syn.length >= 3 && (norm.contains(syn) || syn.contains(norm)) }) {
+            if (BUCKET_SYNONYMS[i].any { syn ->
+                    (syn.length >= 3 && norm.contains(syn)) || (norm.length >= 4 && syn.length >= 4 && syn.contains(norm))
+                }
+            ) {
                 return i
             }
         }
@@ -190,6 +193,6 @@ object FuzzyKeywordMatcher {
     /** Deterministic pseudo-angle for custom non-catalog tokens. */
     fun customAngle(token: String): Float {
         val step = 360f / BUCKET_COUNT
-        return (17 + 0.5f) * step + ((abs(token.hashCode()) % 7) - 3) * 1.2f
+        return (17 + 0.5f) * step + (((token.hashCode() and 0x7fffffff) % 7) - 3) * 1.2f
     }
 }

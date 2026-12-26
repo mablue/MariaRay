@@ -422,8 +422,8 @@ object FuzzyCircleEngine {
                 )
             }
             // Immediately spawn fresh evolved Ring-Q queries steered by the new keyword!
-            evolveQueriesNow(context, maxNew = 2)
-            persistAsync(context)
+            val spawned = evolveQueriesNow(context, maxNew = 2)
+            if (spawned == 0) persistAsync(context)
         }
         return addedAny
     }
@@ -637,7 +637,7 @@ object FuzzyCircleEngine {
         }
         if (addedCount > 0) {
             spawned.forEach { eq ->
-                diffuseInRing(queryBuckets, eq.angleDeg, 0.08f, isWin = false, now = now, isPassive = true)
+                diffuseInRing(queryBuckets, eq.angleDeg, 0.08f, isWin = false, now = now, isPassive = true, countObservation = false, publish = false)
             }
             publishSnapshot(isPassive = false)
             persistAsync(context)
@@ -675,7 +675,7 @@ object FuzzyCircleEngine {
         }
         if (addedCount > 0) {
             spawned.forEach { eq ->
-                diffuseInRing(queryBuckets, eq.angleDeg, 0.11f, isWin = false, now = now, isPassive = true)
+                diffuseInRing(queryBuckets, eq.angleDeg, 0.11f, isWin = false, now = now, isPassive = true, countObservation = false, publish = false)
             }
             publishSnapshot(isPassive = true)
             persistAsync(context)
@@ -820,8 +820,10 @@ object FuzzyCircleEngine {
         )
 
         val delta = ((finalReward - 0.38) * 0.40).toFloat()
-        diffuseInRing(queryBuckets, query.angleDeg, delta, isWin = isWin, now = now, moveFocus = true)
-        diffuseInRing(sourceBuckets, angleForQueryMethod(query.method, query.sector), delta * 0.65f, isWin = isWin, now = now)
+        diffuseInRing(queryBuckets, query.angleDeg, delta, isWin = isWin, now = now, moveFocus = true, countObservation = true, publish = false)
+        diffuseInRing(sourceBuckets, angleForQueryMethod(query.method, query.sector), delta * 0.65f, isWin = isWin, now = now, countObservation = false, publish = false)
+        synchronized(lock) { trimMemoriesLocked() }
+        publishSnapshot(isPassive = false)
         persistAsync(context)
     }
 
@@ -857,14 +859,24 @@ object FuzzyCircleEngine {
             (0.16f + pingBoost + svcBoost).coerceAtMost(0.38f)
         }
 
-        // Ring 2: Sources
-        val srcAngle = if (urlOrLabel.startsWith("http")) {
-            val host = runCatching { Uri.parse(urlOrLabel).host.orEmpty() }.getOrDefault(urlOrLabel)
-            angleForSourceHost(host)
+        // Ring 3: Sources
+        val isHttpSource = urlOrLabel.startsWith("http")
+        val sourceHost = if (isHttpSource) {
+            runCatching { Uri.parse(urlOrLabel).host.orEmpty() }.getOrDefault(urlOrLabel)
+        } else {
+            ""
+        }
+        val srcAngle = if (isHttpSource) {
+            angleForSourceHost(sourceHost)
         } else {
             DiscoveryQueryCatalog.angleForSourceLabel(urlOrLabel)
         }
-        diffuseInRing(sourceBuckets, srcAngle, quality, isWin = isWin, now = now)
+        val querySectorAngle = if (isHttpSource) {
+            DiscoveryQueryCatalog.angleForDomain(sourceHost)
+        } else {
+            DiscoveryQueryCatalog.angleForSourceLabel(urlOrLabel)
+        }
+        diffuseInRing(sourceBuckets, srcAngle, quality, isWin = isWin, now = now, countObservation = true, publish = false)
 
         // Ring 2: Name Keywords — learn which proxy-name tokens actually work!
         if (remark.isNotBlank()) {
@@ -887,7 +899,9 @@ object FuzzyCircleEngine {
                         angleDeg = FuzzyKeywordMatcher.angleForKeyword(tok),
                         delta = kwDelta,
                         isWin = isWin,
-                        now = now
+                        now = now,
+                        countObservation = false,
+                        publish = false
                     )
                 }
             }
@@ -896,23 +910,24 @@ object FuzzyCircleEngine {
         // Ring 1: Algorithms
         if (protocol.isNotBlank()) {
             val algoAngle = angleForAlgorithm(protocol, transport)
-            diffuseInRing(algorithmBuckets, algoAngle, if (isWin) quality * 0.85f else -0.10f, isWin = isWin, now = now)
+            diffuseInRing(algorithmBuckets, algoAngle, if (isWin) quality * 0.85f else -0.10f, isWin = isWin, now = now, countObservation = false, publish = false)
         }
 
-        // Ring 4: Queries echo (supports both static and evolved queries)
+        // Ring 4: Queries echo (supports both static and evolved queries, using proper sector angle)
         if (queryId.isNotBlank()) {
             findQueryById(queryId)?.let { dq ->
-                diffuseInRing(queryBuckets, dq.angleDeg, quality * 0.7f, isWin = isWin, now = now, moveFocus = isWin)
+                diffuseInRing(queryBuckets, dq.angleDeg, quality * 0.7f, isWin = isWin, now = now, moveFocus = isWin, countObservation = false, publish = false)
             }
         } else {
-            diffuseInRing(queryBuckets, srcAngle, quality * 0.35f, isWin = isWin, now = now, moveFocus = isWin)
+            diffuseInRing(queryBuckets, querySectorAngle, quality * 0.35f, isWin = isWin, now = now, moveFocus = isWin, countObservation = false, publish = false)
         }
 
-        // Ring 0: Proxy Core recursive memory!
+        // Ring 0: Proxy Core recursive memory (normalized EMA so fast vs slow nodes stay differentiated)
         if (fingerprint.isNotBlank()) {
             val prev = coreProxies[fingerprint] ?: CoreProxyMemory(fingerprint = fingerprint)
             val newScore = if (isWin) {
-                (prev.emaScore * 0.55 + (0.62 + quality * 0.9)).coerceIn(0.1, 1.0)
+                val target = (0.55 + quality * 1.15).coerceIn(0.55, 0.99)
+                (prev.emaScore * 0.55 + target * 0.45).coerceIn(0.05, 1.0)
             } else {
                 (prev.emaScore * 0.65).coerceIn(0.05, 1.0)
             }
@@ -929,16 +944,18 @@ object FuzzyCircleEngine {
                 lastGoodAt = if (isWin) now else prev.lastGoodAt,
                 lastTestedAt = now
             )
-            val coreAngle = (abs(fingerprint.hashCode()) % 360).toFloat()
-            diffuseInRing(coreBuckets, coreAngle, if (isWin) quality * 0.9f else -0.18f, isWin = isWin, now = now)
+            val coreAngle = ((fingerprint.hashCode() and 0x7fffffff) % 360).toFloat()
+            diffuseInRing(coreBuckets, coreAngle, if (isWin) quality * 0.9f else -0.18f, isWin = isWin, now = now, countObservation = false, publish = false)
         }
 
+        synchronized(lock) { trimMemoriesLocked() }
+        publishSnapshot(isPassive = false)
         persistAsync(context)
     }
 
     /**
      * Passive reinforcement called ONLY while actively connected to a tunnel.
-     * Reinforces all 4 rings inward->outward using live throughput bytes (zero extra network requests).
+     * Reinforces all 5 rings inward->outward using live throughput bytes (zero extra network requests).
      */
     fun recordConnectedHealth(
         context: Context?,
@@ -946,7 +963,8 @@ object FuzzyCircleEngine {
         protocol: String,
         fingerprint: String = "",
         remark: String = "",
-        totalBytesPerSec: Long
+        totalBytesPerSec: Long,
+        transport: String = ""
     ) {
         ensureLoaded(context)
         val now = System.currentTimeMillis()
@@ -959,6 +977,7 @@ object FuzzyCircleEngine {
             totalBytesPerSec >= 1_000L -> 0.015f
             else -> 0.005f
         }
+        val effectiveTransport = transport.ifBlank { coreProxies[fingerprint]?.transport.orEmpty() }
         if (fingerprint.isNotBlank()) {
             coreProxies[fingerprint]?.let { prev ->
                 coreProxies[fingerprint] = prev.copy(
@@ -966,11 +985,11 @@ object FuzzyCircleEngine {
                     lastGoodAt = now
                 )
             }
-            val coreAngle = (abs(fingerprint.hashCode()) % 360).toFloat()
-            diffuseInRing(coreBuckets, coreAngle, healthyDelta, isWin = healthyDelta >= 0.03f, now = now, isPassive = true)
+            val coreAngle = ((fingerprint.hashCode() and 0x7fffffff) % 360).toFloat()
+            diffuseInRing(coreBuckets, coreAngle, healthyDelta, isWin = healthyDelta >= 0.03f, now = now, isPassive = true, countObservation = false, publish = false)
         }
         if (protocol.isNotBlank()) {
-            diffuseInRing(algorithmBuckets, angleForAlgorithm(protocol, ""), healthyDelta * 0.8f, isWin = false, now = now, isPassive = true)
+            diffuseInRing(algorithmBuckets, angleForAlgorithm(protocol, effectiveTransport), healthyDelta * 0.8f, isWin = false, now = now, isPassive = true, countObservation = false, publish = false)
         }
         if (remark.isNotBlank()) {
             val seen = mutableSetOf<Int>()
@@ -983,15 +1002,19 @@ object FuzzyCircleEngine {
                 }
                 val bIdx = FuzzyKeywordMatcher.bucketIndexForToken(tok)
                 if (seen.add(bIdx)) {
-                    diffuseInRing(keywordBuckets, FuzzyKeywordMatcher.angleForKeyword(tok), healthyDelta * 0.7f, isWin = false, now = now, isPassive = true)
+                    diffuseInRing(keywordBuckets, FuzzyKeywordMatcher.angleForKeyword(tok), healthyDelta * 0.7f, isWin = false, now = now, isPassive = true, countObservation = false, publish = false)
                 }
             }
         }
         if (sourceLabel.isNotBlank()) {
-            val sAngle = DiscoveryQueryCatalog.angleForSourceLabel(sourceLabel)
-            diffuseInRing(sourceBuckets, sAngle, healthyDelta * 0.6f, isWin = false, now = now, isPassive = true)
-            diffuseInRing(queryBuckets, sAngle, healthyDelta * 0.35f, isWin = false, now = now, isPassive = true)
+            val isHttp = sourceLabel.startsWith("http")
+            val sHost = if (isHttp) runCatching { Uri.parse(sourceLabel).host.orEmpty() }.getOrDefault(sourceLabel) else ""
+            val sAngle = if (isHttp) angleForSourceHost(sHost) else DiscoveryQueryCatalog.angleForSourceLabel(sourceLabel)
+            val qAngle = if (isHttp) DiscoveryQueryCatalog.angleForDomain(sHost) else DiscoveryQueryCatalog.angleForSourceLabel(sourceLabel)
+            diffuseInRing(sourceBuckets, sAngle, healthyDelta * 0.6f, isWin = false, now = now, isPassive = true, countObservation = false, publish = false)
+            diffuseInRing(queryBuckets, qAngle, healthyDelta * 0.35f, isWin = false, now = now, isPassive = true, countObservation = false, publish = false)
         }
+        publishSnapshot(isPassive = true)
         persistAsync(context)
     }
 
@@ -1026,7 +1049,9 @@ object FuzzyCircleEngine {
         isWin: Boolean,
         now: Long,
         moveFocus: Boolean = false,
-        isPassive: Boolean = false
+        isPassive: Boolean = false,
+        countObservation: Boolean = true,
+        publish: Boolean = true
     ) {
         val norm = normalizeAngle(angleDeg)
         val count = ring.size
@@ -1056,10 +1081,38 @@ object FuzzyCircleEngine {
                 focusAngleDeg = normalizeAngle(focusAngleDeg + step)
             }
             if (moveFocus) lastSignalAngleDeg = norm
-            totalObservations++
+            if (countObservation) totalObservations++
             lastUpdatedAt = now
         }
-        publishSnapshot(isPassive = isPassive)
+        if (publish) publishSnapshot(isPassive = isPassive)
+    }
+
+    private fun trimMemoriesLocked() {
+        if (queryMemories.size > MAX_QUERY_MEMORIES) {
+            val keep = queryMemories.entries
+                .sortedByDescending { it.value.lastTriedAt }
+                .take(MAX_QUERY_MEMORIES)
+                .map { it.key to it.value }
+            queryMemories.clear()
+            keep.forEach { (k, v) -> queryMemories[k] = v }
+        }
+        if (keywordMemories.size > MAX_KEYWORD_MEMORIES) {
+            val prefsSet = preferredKeywords.toSet()
+            val keep = keywordMemories.entries
+                .sortedByDescending { (k, v) -> (if (k in prefsSet) 1_000_000_000_000L else 0L) + v.lastUpdatedAt }
+                .take(MAX_KEYWORD_MEMORIES)
+                .map { it.key to it.value }
+            keywordMemories.clear()
+            keep.forEach { (k, v) -> keywordMemories[k] = v }
+        }
+        if (coreProxies.size > MAX_CORE_PROXIES) {
+            val keep = coreProxies.entries
+                .sortedByDescending { it.value.emaScore * 0.6 + (if (it.value.lastGoodAt > 0L) 0.4 else 0.0) }
+                .take(MAX_CORE_PROXIES)
+                .map { it.key to it.value }
+            coreProxies.clear()
+            keep.forEach { (k, v) -> coreProxies[k] = v }
+        }
     }
 
     private fun pickSoftmaxBucketAngle(ring: Array<FuzzyBucketState>, now: Long): Float {
@@ -1092,6 +1145,8 @@ object FuzzyCircleEngine {
         return applyDecay(st.heat, st.lastUpdatedAt, now)
     }
 
+    private val SS_TOKEN_REGEX = Regex("""\bss(?:\b|-|2022|://)""")
+
     private fun angleForAlgorithm(protocol: String, transport: String): Float {
         val s = "$protocol $transport".lowercase()
         val idx = when {
@@ -1103,7 +1158,8 @@ object FuzzyCircleEngine {
             s.contains("tuic") -> 5
             s.contains("trojan") -> 6
             s.contains("vmess") -> 7
-            s.contains("ss") || s.contains("shadowsocks") -> 8
+            s.contains("shadowsocks") || SS_TOKEN_REGEX.containsMatchIn(s) -> 8
+            s.contains("vless") -> 0
             s.contains("sing") -> 9
             s.contains("xray") -> 10
             s.contains("sni") || s.contains("fragment") || s.contains("desync") -> 11
@@ -1354,6 +1410,15 @@ object FuzzyCircleEngine {
             )
         }
 
+        val exploredCount: Int
+        val evolvedCount: Int
+        val coreCount: Int
+        synchronized(lock) {
+            exploredCount = queryMemories.count { it.value.attempts > 0 }
+            evolvedCount = evolvedQueries.size
+            coreCount = coreProxies.size
+        }
+
         _snapshot.value = FuzzyCircleSnapshot(
             bucketHeats = qHeats,
             bucketVisits = qVisits,
@@ -1370,10 +1435,10 @@ object FuzzyCircleEngine {
             focusAngleDeg = focus,
             lastSignalAngleDeg = lastSig,
             totalObservations = obs,
-            exploredQueryCount = queryMemories.count { it.value.attempts > 0 },
-            evolvedQueryCount = evolvedQueries.size,
-            totalCatalogCount = DiscoveryQueryCatalog.totalCount + evolvedQueries.size,
-            coreProxyCount = coreProxies.size,
+            exploredQueryCount = exploredCount,
+            evolvedQueryCount = evolvedCount,
+            totalCatalogCount = DiscoveryQueryCatalog.totalCount + evolvedCount,
+            coreProxyCount = coreCount,
             recursiveHits = rHits,
             recursiveFallbacks = rFall,
             lastEntryMode = entry,
