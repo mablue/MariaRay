@@ -210,132 +210,41 @@ object MultiSourceHarvester {
             }.awaitAll()
         }
 
-        // 2. Harvest user's enabled sources (ordered by historical performance rank) OR live discover
-        if (enabledSources.isNotEmpty()) {
-            val rankedSources = SourceRankStore.rankSources(context, enabledSources)
-            val nonTgSources = rankedSources.filterNot { isTelegramUrl(it.url) }
-            val tgSources = rankedSources.filter { isTelegramUrl(it.url) }
+        // 2. Uniformly harvest ALL enabled user sources AND ALL 20 verified GitHub raw pools in parallel.
+        //    Zero source-ranking bias, zero skipping curated feeds when a user adds 1 sub.
+        val allSourcesToFetch = (enabledSources + DEFAULT_CURATED_SOURCES)
+            .distinctBy { it.url.trim().lowercase() }
+        val nonTgSources = allSourcesToFetch.filterNot { isTelegramUrl(it.url) }.shuffled()
+        val tgSources = allSourcesToFetch.filter { isTelegramUrl(it.url) }
 
-            if (nonTgSources.isNotEmpty()) {
-                onProgress("Harvesting ${nonTgSources.size} active subscription feeds...")
-                nonTgSources.map { src ->
-                    async(Dispatchers.IO) {
-                        val feedAdded = AtomicInteger(0)
-                        val started = System.currentTimeMillis()
-                        withTimeoutOrNull(11_000) {
-                            fetchUrlExpandingGithub(
-                                url = src.url,
-                                label = src.title,
-                                sourceHint = src.sourceType,
-                                httpClient = directClient
-                            ) { raw, lbl, hint, explicit ->
-                                val c = collectClassified(raw, lbl, hint, explicit)
-                                feedAdded.addAndGet(c)
-                                c
-                            }
-                        }
-                        val elapsed = (System.currentTimeMillis() - started).toInt().coerceAtLeast(1)
-                        SourceRankStore.recordOutcome(
-                            context = context,
-                            url = src.url,
-                            label = src.title,
-                            verifiedCount = feedAdded.get(),
-                            avgLatencyMs = if (feedAdded.get() > 0) elapsed else -1
-                        )
-                    }
-                }.awaitAll()
-            }
-
-            if (tgSources.isNotEmpty() || customTgUrls.isNotEmpty()) {
-                harvestTelegramSafely(
-                    tgUrls = tgSources.map { it.url to it.title } + customTgUrls.map { it to "Custom TG" },
-                    context = context,
-                    utlsFingerprint = utlsFingerprint,
-                    onProgress = onProgress,
-                    collectClassified = ::collectClassified
-                )
-            }
-        } else {
-            // Simple direct parallel download from all verified GitHub raw lists (no fuzzy search overhead)
-            onProgress("Loading ${FAST_BOOTSTRAP_SOURCES.size} verified GitHub raw lists...")
-            val bootSem = Semaphore(8)
-            FAST_BOOTSTRAP_SOURCES.map { src ->
+        if (nonTgSources.isNotEmpty()) {
+            onProgress("Downloading ${nonTgSources.size} subscriptions (all user + GitHub raw)...")
+            val dlSem = Semaphore(10)
+            nonTgSources.map { src ->
                 async(Dispatchers.IO) {
-                    bootSem.withPermit {
-                        val feedAdded = AtomicInteger(0)
-                        val started = System.currentTimeMillis()
-                        withTimeoutOrNull(9_000) {
+                    dlSem.withPermit {
+                        withTimeoutOrNull(10_000) {
                             fetchUrlExpandingGithub(
                                 url = src.url,
                                 label = src.title,
                                 sourceHint = src.sourceType,
-                                httpClient = directClient
-                            ) { raw, lbl, hint, explicit ->
-                                val c = collectClassified(raw, lbl, hint, explicit)
-                                feedAdded.addAndGet(c)
-                                c
-                            }
+                                httpClient = directClient,
+                                collect = ::collectClassified
+                            )
                         }
-                        val elapsed = (System.currentTimeMillis() - started).toInt().coerceAtLeast(1)
-                        SourceRankStore.recordOutcome(
-                            context = context,
-                            url = src.url,
-                            label = src.title,
-                            verifiedCount = feedAdded.get(),
-                            avgLatencyMs = if (feedAdded.get() > 0) elapsed else -1
-                        )
                     }
                 }
             }.awaitAll()
-
-            if (byFingerprint.size < 1_500) {
-                val bulkBatch = DEFAULT_CURATED_SOURCES.drop(FAST_BOOTSTRAP_SOURCES.size)
-                onProgress("Expanding with ${bulkBatch.size} high-volume GitHub raw pools...")
-                bulkBatch.map { src ->
-                    async(Dispatchers.IO) {
-                        bootSem.withPermit {
-                            withTimeoutOrNull(12_000) {
-                                fetchUrlExpandingGithub(
-                                    url = src.url,
-                                    label = src.title,
-                                    sourceHint = src.sourceType,
-                                    httpClient = directClient,
-                                    collect = ::collectClassified
-                                )
-                            }
-                        }
-                    }
-                }.awaitAll()
-            }
-
-            if (customTgUrls.isNotEmpty()) {
-                harvestTelegramSafely(
-                    tgUrls = customTgUrls.map { it to "Custom TG" },
-                    context = context,
-                    utlsFingerprint = utlsFingerprint,
-                    onProgress = onProgress,
-                    collectClassified = ::collectClassified
-                )
-            }
         }
 
-        // 3. If enabled sources yielded a small pool (< 80), top up directly from verified GitHub raw feeds
-        if (enabledSources.isNotEmpty() && byFingerprint.size < 80) {
-            val seen = enabledSources.map { it.url.trim().lowercase() }.toSet()
-            val extras = DEFAULT_CURATED_SOURCES.filterNot { it.url.trim().lowercase() in seen }.take(8)
-            if (extras.isNotEmpty()) {
-                onProgress("Pool small (${byFingerprint.size}) — loading ${extras.size} GitHub raw feeds...")
-                val sem = Semaphore(6)
-                extras.map { src ->
-                    async(Dispatchers.IO) {
-                        sem.withPermit {
-                            withTimeoutOrNull(9_000) {
-                                fetchUrlExpandingGithub(src.url, src.title, src.sourceType, directClient, ::collectClassified)
-                            }
-                        }
-                    }
-                }.awaitAll()
-            }
+        if (tgSources.isNotEmpty() || customTgUrls.isNotEmpty()) {
+            harvestTelegramSafely(
+                tgUrls = tgSources.map { it.url to it.title } + customTgUrls.map { it to "Custom TG" },
+                context = context,
+                utlsFingerprint = utlsFingerprint,
+                onProgress = onProgress,
+                collectClassified = ::collectClassified
+            )
         }
 
         val list = byFingerprint.values.toList()

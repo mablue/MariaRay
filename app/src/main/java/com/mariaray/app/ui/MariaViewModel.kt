@@ -807,7 +807,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                 toast("Connect GitHub first")
                 return@launch
             }
-            val uris = proxies.value.filter { it.isVerified }.ifEmpty { proxies.value }.map { it.rawUri }
+            val uris = proxies.value.filter { it.pingMs > 0 }.ifEmpty { proxies.value }.map { it.rawUri }
             _ghStatus.value = "Publishing ${uris.size} configs to Gist..."
             GitHubPublisher.publishToGist(tok, uris, encodeBase64)
                 .onSuccess { url ->
@@ -828,7 +828,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                 toast("Connect GitHub first")
                 return@launch
             }
-            val uris = proxies.value.filter { it.isVerified }.ifEmpty { proxies.value }.map { it.rawUri }
+            val uris = proxies.value.filter { it.pingMs > 0 }.ifEmpty { proxies.value }.map { it.rawUri }
             _ghStatus.value = "Publishing ${uris.size} configs to $owner/$repo..."
             GitHubPublisher.publishToRepoFile(tok, owner, repo, path, uris, encodeBase64)
                 .onSuccess { url ->
@@ -1038,8 +1038,8 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             val activeId = progress.value.activeNodeId
             val sortedBest = all.sortedWith(
                 compareByDescending<ProxyNodeEntity> { it.fingerprint == activeId }
-                    .thenByDescending { it.isVerified }
                     .thenBy { if (it.pingMs > 0) it.pingMs else Int.MAX_VALUE }
+                    .thenByDescending { it.speedKbps }
             )
 
             val attachedPayload = when (mode) {

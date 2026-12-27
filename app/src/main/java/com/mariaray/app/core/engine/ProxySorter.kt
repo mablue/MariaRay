@@ -46,8 +46,7 @@ object ProxySorter {
 
         val sorted = when (config.mode) {
             ProxySortMode.SMART -> nodes.sortedWith(
-                compareByDescending<ProxyNodeEntity> { it.isVerified }
-                    .thenByDescending { requiredCounts[it.fingerprint] ?: 0 }
+                compareByDescending<ProxyNodeEntity> { requiredCounts[it.fingerprint] ?: 0 }
                     .thenByDescending { unlockedCounts[it.fingerprint] ?: 0 }
                     .thenByDescending { it.speedKbps }
                     .thenBy { effectivePingAsc(it) }

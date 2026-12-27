@@ -14,13 +14,13 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ProxyNodeDao {
-    @Query("SELECT * FROM proxy_nodes ORDER BY isFavorite DESC, isVerified DESC, CASE WHEN pingMs <= 0 THEN 1 ELSE 0 END ASC, CASE WHEN pingMs <= 0 THEN 999999 ELSE pingMs END ASC, speedKbps DESC")
+    @Query("SELECT * FROM proxy_nodes ORDER BY isFavorite DESC, CASE WHEN pingMs <= 0 THEN 1 ELSE 0 END ASC, CASE WHEN pingMs <= 0 THEN 999999 ELSE pingMs END ASC, speedKbps DESC, lastTestedAt DESC")
     fun observeAll(): Flow<List<ProxyNodeEntity>>
 
-    @Query("SELECT * FROM proxy_nodes WHERE isVerified = 1 ORDER BY speedKbps DESC, pingMs ASC")
+    @Query("SELECT * FROM proxy_nodes WHERE pingMs > 0 ORDER BY speedKbps DESC, pingMs ASC")
     fun observeVerified(): Flow<List<ProxyNodeEntity>>
 
-    @Query("SELECT * FROM proxy_nodes WHERE isVerified = 1 OR pingMs > 0 ORDER BY isFavorite DESC, isVerified DESC, CASE WHEN pingMs <= 0 THEN 999999 ELSE pingMs END ASC LIMIT :limit")
+    @Query("SELECT * FROM proxy_nodes WHERE pingMs > 0 ORDER BY isFavorite DESC, CASE WHEN pingMs <= 0 THEN 999999 ELSE pingMs END ASC, speedKbps DESC LIMIT :limit")
     suspend fun getCachedNodesForRerank(limit: Int = 24): List<ProxyNodeEntity>
 
     @Query("SELECT * FROM proxy_nodes WHERE servicesJson = '{}' OR servicesJson = '' ORDER BY isFavorite DESC, isVerified DESC, speedKbps DESC, CASE WHEN pingMs < 0 THEN 999999 ELSE pingMs END ASC LIMIT :limit")
