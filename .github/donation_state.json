@@ -1,0 +1,43 @@
+{
+  "updated_at": "2026-12-27 16:32 UTC",
+  "prices_usd": {
+    "BTC": 49835.0,
+    "LTC": 42.54,
+    "TON": 0.7284,
+    "SOL": 60.57,
+    "USDT": 0.9995
+  },
+  "balances": {
+    "BTC": 0.0,
+    "LTC": 0.0,
+    "TON": 0.0,
+    "SOL": 0.0,
+    "USDT_TON": 0.0,
+    "USDT_TRC20": 0.0,
+    "USDT_BEP20": 0.0,
+    "USDT_SOL": 0.0
+  },
+  "peak_balances": {
+    "BTC": 0.0,
+    "LTC": 0.0,
+    "TON": 0.0,
+    "SOL": 0.0,
+    "USDT_TON": 0.0,
+    "USDT_TRC20": 0.0,
+    "USDT_BEP20": 0.0,
+    "USDT_SOL": 0.0
+  },
+  "total_usd": 0.0,
+  "peak_total_usd": 0.0,
+  "last_fetch_ok": 9,
+  "last_fetch_total": 9,
+  "milestone": {
+    "tier_index": 1,
+    "label": "Tier 1 · Coffee & CI",
+    "current_target": 25.0,
+    "next_target": 100.0,
+    "overall_pct": 0.0,
+    "remaining_usd": 25.0,
+    "completed_tiers": []
+  }
+}

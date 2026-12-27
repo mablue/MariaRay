@@ -4,13 +4,16 @@
 
 # MariaRay | ماریا ری
 
-**ابزار هوشمند و ساده تحریم‌شکن برای دسترسی پایدار به سرویس‌های هوش مصنوعی و برنامه‌نویسی**
+**ابزار رایگان، سریع و نامحدود برای دسترسی پایدار به سرویس‌های هوش مصنوعی و برنامه‌نویسی**
 
-**Simple, Smart Access Optimizer for AI & Developer Services**
+**100% Free & Unlimited Access Optimizer for AI & Developer Services**
 
 <p>
   <a href="https://github.com/mablue/MariaRay/releases/latest">
     <img src="https://img.shields.io/badge/Download-Latest%20APK-34D399?style=for-the-badge&logo=android&logoColor=060811" alt="Download Latest APK" />
+  </a>
+  <a href="#donate">
+    <img src="https://img.shields.io/badge/%E2%9D%A4%EF%B8%8F%20Support-Donate%20Now-FB7185?style=for-the-badge&labelColor=1F1024" alt="Donate Now" />
   </a>
   <a href="obtainium://add/https://github.com/mablue/MariaRay">
     <img src="https://img.shields.io/badge/Obtainium-Auto%20Update-8B5CF6?style=for-the-badge&labelColor=0E1528" alt="Obtainium Auto-Update" />
@@ -18,9 +21,9 @@
   <a href="https://github.com/mablue/MariaRay/releases">
     <img src="https://img.shields.io/github/v/release/mablue/MariaRay?include_prereleases&style=for-the-badge&color=38BDF8&labelColor=0E1528" alt="Latest Release" />
   </a>
+  <img src="https://img.shields.io/badge/Free-100%25%20Unlimited-10B981?style=for-the-badge&labelColor=0E1528" alt="100% Free Unlimited" />
   <img src="https://img.shields.io/badge/Android-8.0%2B-8B5CF6?style=for-the-badge&logo=android&logoColor=white&labelColor=0E1528" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/Languages-6%20Global-F59E0B?style=for-the-badge&labelColor=0E1528" alt="6 Languages" />
-  <img src="https://img.shields.io/badge/Idle%20Drain-0%25-10B981?style=for-the-badge&labelColor=0E1528" alt="Zero Idle Drain" />
   <a href="https://github.com/mablue/MariaRay/stargazers">
     <img src="https://img.shields.io/github/stars/mablue/MariaRay?style=for-the-badge&color=EC4899&labelColor=0E1528" alt="GitHub Stars" />
   </a>
@@ -28,7 +31,7 @@
 
 <br />
 
-<img src="screenshots/featureGraphic.png" alt="MariaRay Banner — Fast, Smart, Private" width="100%" />
+<img src="screenshots/featureGraphic.png" alt="MariaRay Banner — Free, Fast, Private" width="100%" />
 
 </div>
 
@@ -44,14 +47,14 @@
       <sub><b>⚡ One-Tap Start</b><br />اتصال سریع با یک لمس</sub>
     </td>
     <td align="center" width="25%">
-      <img src="screenshots/2.png" alt="5-Ring Smart Discovery" width="100%" />
+      <img src="screenshots/2.png" alt="Unified Fast Discovery" width="100%" />
       <br />
-      <sub><b>🌀 5-Ring Discovery</b><br />کشف هوشمند محلی (+K / -K)</sub>
+      <sub><b>🧬 Unified 600-Node Scan</b><br />غربال یکدست همه ساب‌ها و منابع</sub>
     </td>
     <td align="center" width="25%">
       <img src="screenshots/3.png" alt="Live Status & LAN Share" width="100%" />
       <br />
-      <sub><b>📡 Live Status & LAN</b><br />بررسی زنده و اشتراک QR</sub>
+      <sub><b>📡 Live Status &amp; Mesh</b><br />بررسی زنده، QR و مش Nostr</sub>
     </td>
     <td align="center" width="25%">
       <img src="screenshots/4.png" alt="6 Languages & Privacy" width="100%" />
@@ -63,7 +66,81 @@
 
 ---
 
-## 📥 دانلود مستقیم | Download APKs
+<a id="donate"></a>
+## ❤️ Support & Donations | حمایت از پروژه
+
+<div align="center">
+
+**ماریا ری کاملاً رایگان و بدون هیچ محدودیت زمانی است — اگر براتون مفیده، با یک حمایت کوچک به زنده ماندن و رشد پروژه کمک کنید ❤️**
+
+**MariaRay is 100% free & unlimited with zero paywalls. If it saves you time, consider fueling development and keeping releases free for everyone!**
+
+<br />
+
+<a href="#wallets">
+  <img src="assets/donation-progress.svg" alt="MariaRay Live Donation Progress" width="100%" />
+</a>
+
+<br />
+
+<p>
+  <a href="#wallets">
+    <img src="https://img.shields.io/badge/USDT-TRC20%20%7C%20TON%20%7C%20BEP20%20%7C%20SOL-10B981?style=for-the-badge&logo=tether&logoColor=white" alt="Donate USDT" />
+  </a>
+  <a href="#wallets">
+    <img src="https://img.shields.io/badge/Bitcoin-BTC-F59E0B?style=for-the-badge&logo=bitcoin&logoColor=white" alt="Donate BTC" />
+  </a>
+  <a href="#wallets">
+    <img src="https://img.shields.io/badge/TON-Toncoin-38BDF8?style=for-the-badge&logo=ton&logoColor=white" alt="Donate TON" />
+  </a>
+  <a href="#wallets">
+    <img src="https://img.shields.io/badge/Solana-SOL-8B5CF6?style=for-the-badge&logo=solana&logoColor=white" alt="Donate SOL" />
+  </a>
+  <a href="#wallets">
+    <img src="https://img.shields.io/badge/Litecoin-LTC-64748B?style=for-the-badge&logo=litecoin&logoColor=white" alt="Donate LTC" />
+  </a>
+</p>
+
+</div>
+
+<!-- DONATION_STATS_START -->
+<p align="center">
+  <img src="https://img.shields.io/badge/Active%20Goal-Tier%201%20%C2%B7%20Coffee%20%26%20CI-22D3EE?style=for-the-badge" alt="Active Goal"/>
+  <img src="https://img.shields.io/badge/Raised-%240.00%20/%20%2425.00-8B5CF6?style=for-the-badge" alt="Raised"/>
+  <img src="https://img.shields.io/badge/Progress-0.0%25-FB7185?style=for-the-badge" alt="Progress"/>
+</p>
+
+| Metric | Value |
+|:---|:---|
+| **Current Milestone / محدوده فعلی** | **Tier 1 · Coffee & CI** (`$25.00`) |
+| **Total Raised / کل حمایت‌های ثبت‌شده** | **`$0.00`** (0.0%) |
+| **Remaining to Next Tier / باقی‌مانده تا محدوده بعدی** | **`$25.00`** → auto-advances to **`$100`** |
+| **Completed Milestones / محدوده‌های تکمیل‌شده** | `0` |
+| **Last On-Chain Check / آخرین بررسی خودکار** | `2026-12-27 16:32 UTC` (auto-updated every 3 days) |
+<!-- DONATION_STATS_END -->
+
+> 🔄 **Auto-Advancing Milestones / محدوده‌های خودکار:**
+> هر چند روز یک‌بار یک ورک‌فلو خودکار (`GitHub Actions`) موجودی عمومی ولت‌ها را **بدون هیچ کلید خصوصی یا API Key** بررسی کرده و تصویر پیشرفت بالا را آپدیت می‌کند. به محض پر شدن هر محدوده (`$25 → $100 → $250 → $500 → $1,000 → $2,500`)، نوار پیشرفت به‌صورت خودکار وارد **محدوده بعدی** می‌شود (`+$2,500` به‌صورت نامحدود).
+
+<a id="wallets"></a>
+### 💎 Donation Wallets | آدرس کیف پول‌ها
+
+| Network / Asset | شبکه / ارز | Public Address (روی آدرس کلیک کنید و کپی کنید) |
+| :--- | :--- | :--- |
+| ![USDT TON](https://img.shields.io/badge/USDT-TON-26A17B?style=for-the-badge&logo=tether&logoColor=white) | **تتر روی شبکه TON** | `UQD10WLrQXN104eQpEMXFHKmaWgJl3DbmrvA2kjeCTlTDIkA` |
+| ![TON](https://img.shields.io/badge/TON-Toncoin-0098EA?style=for-the-badge&logo=ton&logoColor=white) | **تون‌کوین (TON)** | `UQD10WLrQXN104eQpEMXFHKmaWgJl3DbmrvA2kjeCTlTDIkA` |
+| ![USDT TRC20](https://img.shields.io/badge/USDT-TRC20-EF4444?style=for-the-badge&logo=tether&logoColor=white) | **تتر روی شبکه TRON** | `TN2fCJKg34AEXT2bdsxJLUi1CRR6Xpggqw` |
+| ![USDT BEP20](https://img.shields.io/badge/USDT-BEP20-F0B90B?style=for-the-badge&logo=binance&logoColor=0B0E11) | **تتر روی شبکه BSC** | `0xdE91916EBa237A670aF03ff26b94942CFBf28131` |
+| ![USDT SOL](https://img.shields.io/badge/USDT-Solana-9945FF?style=for-the-badge&logo=solana&logoColor=white) | **تتر روی شبکه Solana** | `4F67miRfSANrzLVVtf6Zasba5gYhbG96UdyefPHk3ohr` |
+| ![SOL](https://img.shields.io/badge/SOL-Solana-14F195?style=for-the-badge&logo=solana&logoColor=0B0E11) | **سولانا (SOL)** | `4F67miRfSANrzLVVtf6Zasba5gYhbG96UdyefPHk3ohr` |
+| ![LTC](https://img.shields.io/badge/LTC-Litecoin-345D9D?style=for-the-badge&logo=litecoin&logoColor=white) | **لایت‌کوین (LTC)** | `ltc1q6gqlqcnczmwr5h3wtachjdg8036kumhuw85mxr` |
+| ![BTC](https://img.shields.io/badge/BTC-Bitcoin-F7931A?style=for-the-badge&logo=bitcoin&logoColor=white) | **بیت‌کوین (BTC)** | `bc1q9v52uexfddc0e8l2t5jhsud5nmyldrpsdsu378` |
+
+<sub>* آدرس‌های <b>TON / USDT-TON</b> و <b>SOL / USDT-SOL</b> هرکدام مشترک هستند و اسکریپت بررسی خودکار هر شبکه را فقط یک‌بار محاسبه می‌کند تا مبلغ دو بار شمرده نشود. در خود برنامه هم از بخش <b>Support / Donate</b> می‌توانید با QR و دکمه کپی یک‌ضرب حمایت کنید.</sub>
+
+---
+
+## 📥 دانلود مستقیم | Download Releases
 
 آخرین نسخه امضاشده را از صفحه **[GitHub Releases](https://github.com/mablue/MariaRay/releases/latest)** دریافت کنید (یا لینک را با **[Obtainium](obtainium://add/https://github.com/mablue/MariaRay)** برای آپدیت خودکار اضافه کنید):
 
@@ -97,58 +174,52 @@
 
 ## 🇮🇷 معرفی کوتاه (فارسی)
 
-**ماریا ری (MariaRay)** یک ابزار سبک، سریع و کاملاً ساده است که به برنامه‌نویسان، دانشجویان و کاربران عادی کمک می‌کند مشکل **تحریم و محدودیت‌های منطقه‌ای** را هنگام استفاده از سرویس‌های خارجی مثل **Gemini، Google AI Studio، Antigravity، Google Colab، Kaggle، OpenAI، GitHub** و ابزارهای مشابه برطرف کنند.
+**ماریا ری (MariaRay)** یک ابزار **کاملاً رایگان، نامحدود، سبک و ساده** است که به برنامه‌نویسان، دانشجویان و کاربران عادی کمک می‌کند مشکل **تحریم و محدودیت‌های منطقه‌ای** را هنگام استفاده از سرویس‌های خارجی مثل **Gemini، Google AI Studio، Antigravity، Google Colab، Kaggle، OpenAI، GitHub** و ابزارهای مشابه برطرف کنند.
 
-هدف ما این است که بدون تنظیمات پیچیده و فقط با **یک لمس**، بهترین مسیر دسترسی به سرویس مورد نظرتان را پیدا کنید.
+هیچ محدودیت ۷ روزه، لایسنس یا سیستم پیچیده‌ای وجود ندارد — همه ساب‌های اضافه‌شده توسط شما همراه با **۲۰ منبع آماده GitHub Raw** به‌صورت یکدست و پرسرعت غربال می‌شوند.
 
 ### ✨ چرا ماریا ری؟
 
 | قابلیت | توضیح کوتاه |
 | :--- | :--- |
-| **⚡ شروع با یک دکمه** | نیازی به دانش فنی یا تنظیمات دستی نیست؛ فقط دکمه اصلی را بزنید تا سریع‌ترین مسیر پیدا و فعال شود. |
-| **🌀 مغز هوشمند ۵‌حلقه** | به‌مرور یاد می‌گیرد کدام مسیرها و کلیدواژه‌ها برای شما سریع‌تر و پایدارتر هستند. |
-| **✦ کشف خودکار مسیرهای تازه** | محدود به لیست ثابت نمی‌ماند و به‌صورت هوشمند منابع تازه‌تری را بررسی می‌کند. |
-| **🏷️ اولویت‌بندی دلخواه (`+K` / `-K`)** | مسیرهای مربوط به کشور یا سرویس دلخواه را بالا بیاورید (`+K`) و موارد اضافی را رد کنید (`-K`). |
-| **🟢 بررسی وضعیت سرویس‌ها** | با آیکون‌های رنگی نشان می‌دهد هر مسیر به کدام سرویس‌ها (**Gemini، AI Studio، Colab، Kaggle، GitHub** و...) دسترسی دارد. |
+| **🆓 ۱۰۰٪ رایگان و نامحدود** | بدون محدودیت ۷ روزه، بدون قفل اشتراک و بدون لایسنس — حمایت مالی کاملاً داوطلبانه است. |
+| **⚡ شروع ساده با یک لمس** | بدون تنظیمات پیچیده؛ دکمه اصلی را بزنید تا سریع‌ترین مسیرها پیدا و فعال شوند. |
+| **🧬 غربال یکدست ۶۰۰‌تایی (DNA + Levenshtein)** | هیچ سابی اولویت کورکورانه ندارد! در هر بررسی ترکیبی از بهترین سرورهای قبلی، سرورهای شبیه با فاصله لونشتاین و کاوش تصادفی از **همه** ساب‌ها به‌صورت متوازن چک می‌شود. |
+| **🚀 اسکن فوق‌سریع ساب‌های سنگین** | پشتیبانی از فایل‌های ساب تا **4MB**، حذف تکراری `host:port` پیش از تست و بررسی **گروهی تک‌پردازه (Batch HTTP)** روی هسته‌های Xray و sing-box. |
+| **🟢 بررسی زنده سرویس‌ها** | نمایش وضعیت دسترسی واقعی به **Gemini، AI Studio، Colab، Kaggle، OpenAI، GitHub** و... |
+| **🕸️ شبکه Mesh با Nostr** | استفاده از Nostr **صرفاً برای تب Mesh و چت/اشتراک همتا‌به‌همتا** — بدون هیچ وابستگی در لایه اتصال. |
 | **🔋 مصرف باتری صفر در حالت خاموش** | وقتی برنامه قطع یا خاموش است، هیچ فعالیت پس‌زمینه‌ای ندارد. |
-| **🎨 ظاهر مدرن و شیشه‌ای** | طراحی تیره **Nebula Fuzzy Cortex** با نمایشگر زنده وضعیت و رنگ‌بندی هماهنگ. |
-| **📡 اشتراک‌گذاری LAN و QR** | امکان اشتراک تنظیمات و ارتباط محلی روی Wi‑Fi با دوستان از طریق کد QR. |
+| **📡 اشتراک‌گذاری LAN و QR** | اشتراک سریع لیست‌ها و سرورها روی Wi‑Fi محلی با کد QR. |
 | **🌍 پشتیبانی کامل از ۶ زبان** | فارسی (راست‌به‌چپ)، انگلیسی، عربی (راست‌به‌چپ)، ترکی، روسی و چینی. |
 
 ### 🚀 راهنمای خیلی ساده استفاده
 
-1. برنامه را باز کنید و در صورت تمایل از بخش **Discover** کلیدواژه‌های دلخواهتان (مثلاً `AI` یا نام کشور) را به حلقه `K` اضافه کنید.
+1. برنامه را باز کنید و در صورت تمایل ساب‌های دلخواهتان را اضافه کنید — همه ساب‌ها در کنار منابع آماده GitHub Raw به‌صورت یکدست بررسی می‌شوند.
 2. به صفحه **Home** برگردید و دکمه دایره‌ای بزرگ را لمس کنید.
-3. چند لحظه صبر کنید تا ماریا ری سریع‌ترین مسیر دارای دسترسی به سرویس‌های تحریمی را پیدا و فعال کند.
-4. در صفحه **Nodes / Lists** می‌توانید فهرست مسیرهای بررسی‌شده را بر اساس سرعت، پینگ یا سرویس‌های بازشده مرتب کنید.
+3. ماریا ری با نمونه متوازن **۶۰۰ نودی** و بررسی گروهی پرسرعت، بهترین مسیر دارای دسترسی را پیدا و فعال می‌کند.
+4. در صفحه **Nodes / Lists** می‌توانید مسیرها را بر اساس سرعت، پینگ یا سرویس‌های بازشده مرتب کنید.
 
-> **نکته:** ماریا ری یک **ابزار تحریم‌شکن** برای رفع محدودیت‌های دسترسی به سرویس‌های بین‌المللی هوش مصنوعی، آموزش و برنامه‌نویسی است. لطفاً همیشه در چارچوب قوانین و مقررات محلی و شرایط استفاده هر سرویس از آن استفاده کنید.
+> **نکته:** ماریا ری یک **ابزار تحریم‌شکن** برای رفع محدودیت‌های دسترسی به سرویس‌های بین‌المللی هوش مصنوعی، آموزش و برنامه‌نویسی است. لطفاً همیشه در چارچوب قوانین محلی و شرایط استفاده هر سرویس از آن استفاده کنید.
 
 ---
 
 ## 🌐 Quick Overview (English)
 
-**MariaRay** is a lightweight, beginner-friendly **access optimizer** built for developers, students, and everyday users who face **regional restrictions or service bans** when trying to reach tools like **Gemini, Google AI Studio, Antigravity, Google Colab, Kaggle, OpenAI, GitHub**, and similar platforms.
+**MariaRay** is a **100% free, unlimited, lightweight access optimizer** built for developers, students, and everyday users who face **regional restrictions or service bans** when reaching **Gemini, Google AI Studio, Antigravity, Google Colab, Kaggle, OpenAI, GitHub**, and similar tools.
 
-No complicated setup is required — just tap once, and MariaRay automatically discovers and tests the best available route for your selected services.
+No 7-day trial, no license gate, and no heavy black-box ranking — every enabled subscription you add is treated uniformly alongside **20 built-in GitHub raw feeds** and scanned at high speed.
 
 ### ✨ Key Features
 
+- **🆓 100% Free & Unlimited:** No trial expiration, no paywalls, no Nostr licensing — donations are completely optional.
 - **⚡ One-Tap Simple Start:** Tap the center button and let the app find a working, low-latency route automatically.
-- **🌀 5-Ring Smart Learning Engine:** Remembers which sources, keywords, and strategies perform best for you locally.
-- **✦ Self-Expanding Discovery:** Goes beyond static search lists by testing fresh options based on verified results.
-- **🏷️ Custom Priorities & Exclusions (`+K` / `-K`):** Boost preferred regions or service names (`+K`) and skip unwanted entries (`-K`).
+- **🧬 Unified 600-Node DNA Sampler:** Lightweight Levenshtein-based diversity sampling blends previous elites, DNA-similar fresh candidates, and pure random explorers **round-robin across ALL sources**.
+- **🚀 High-Speed Large-Sub Engine:** **4 MB subscription body cap**, `host:port` TCP deduplication, and **single-process batch HTTP verification** across dual Xray / sing-box cores.
 - **🟢 Instant Service Availability Checks:** Clear visual badges show reachability for **Gemini, AI Studio, Antigravity, Colab, Kaggle, OpenAI, GitHub**, and more.
+- **🕸️ Nostr Strictly for Mesh:** Peer chat & sharing live cleanly in the Mesh tab — completely decoupled from core scanning.
 - **🔋 Zero Idle Drain:** Completely paused when disconnected or closed — no hidden background CPU or mobile data usage.
-- **🎨 Nebula Fuzzy Cortex Design:** Translucent dark glass UI with live orbital status feedback that rests calmly when idle.
 - **📡 Local Network Sharing & QR Tools:** Share lists and collaborate easily over local Wi‑Fi / LAN using QR codes.
 - **🌍 6 Languages Supported:** English, Persian (RTL), Arabic (RTL), Turkish, Russian, and Chinese.
-
-### 🚀 How to Use (3 Easy Steps)
-
-1. Open **MariaRay**. Optionally open **Discover** and pin your preferred keywords (like `AI` or a region code) to Ring `K`.
-2. Go to **Home** and tap the large orbital connect button.
-3. Once active, open the list tab to view reachable services, latency, and smart sorting options.
 
 ### 💻 Supported Platforms
 
@@ -164,10 +235,13 @@ MariaRay is designed as a **regional-restriction / anti-sanction helper** to imp
 
 <div align="center">
 
-<sub><i>For technical architecture see <a href="HANDOFF.md">HANDOFF.md</a> · For launch posts &amp; growth playbook see <a href="marketing/LAUNCH_KIT.md">LAUNCH_KIT.md</a></i></sub>
+<sub><i>For technical architecture see <a href="HANDOFF.md">HANDOFF.md</a> · Donation balances auto-update every 3 days via <a href=".github/workflows/update-donations.yml">update-donations.yml</a></i></sub>
 
 <br />
 
+<a href="#donate">
+  <img src="https://img.shields.io/badge/%E2%9D%A4%EF%B8%8F%20Support-MariaRay-FB7185?style=flat-square&labelColor=060811" alt="Support MariaRay" />
+</a>
 <a href="https://github.com/mablue/MariaRay">
   <img src="https://img.shields.io/badge/Made%20with%20%E2%9C%A8-MariaRay-8B5CF6?style=flat-square&labelColor=060811" alt="Made with MariaRay" />
 </a>
