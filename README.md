@@ -116,7 +116,7 @@
 | **Total Raised / کل حمایت‌های ثبت‌شده** | **`$0.00`** (0.0%) |
 | **Remaining to Next Tier / باقی‌مانده تا محدوده بعدی** | **`$25.00`** → auto-advances to **`$100`** |
 | **Completed Milestones / محدوده‌های تکمیل‌شده** | `0` |
-| **Last On-Chain Check / آخرین بررسی خودکار** | `2026-12-28 15:55 UTC` (auto-updated every 3 days) |
+| **Last On-Chain Check / آخرین بررسی خودکار** | `2026-12-31 14:06 UTC` (auto-updated every 3 days) |
 <!-- DONATION_STATS_END -->
 
 > 🔄 **Auto-Advancing Milestones / محدوده‌های خودکار:**
