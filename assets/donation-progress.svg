@@ -75,5 +75,5 @@
 
   <!-- Footer -->
   <text x="46" y="324" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11" fill="#64748B">Next auto-goal after $25.00: $100</text>
-  <text x="814" y="324" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11" fill="#64748B" text-anchor="end">Last checked: 2026-12-31 14:06 UTC · Every 3 days via GitHub Actions</text>
+  <text x="814" y="324" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11" fill="#64748B" text-anchor="end">Last checked: 2027-01-01 14:44 UTC · Every 3 days via GitHub Actions</text>
 </svg>
